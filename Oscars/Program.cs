@@ -1,4 +1,4 @@
-using Blazored.SessionStorage;
+﻿using Blazored.SessionStorage;
 using Oscars.Components;
 using Oscars.Data;
 
@@ -9,6 +9,7 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
 builder.Services.AddScoped<Database>();
+builder.Services.AddSingleton<ChangeNotifier>();
 builder.Services.AddBlazoredSessionStorage();
 
 var app = builder.Build();

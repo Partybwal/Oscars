@@ -226,96 +226,57 @@ namespace Oscars.Data
 			return dt;
 		}
 
-		public async Task SetTogether(int movieId, bool together)
+		// All writes use query parameters, so text such as "Can't find it" is saved correctly
+		// and can't be used for SQL injection.
+		private async Task ExecuteAsync(string sql, params (string Name, object? Value)[] parameters)
 		{
 			using (MySqlConnection conn = new MySqlConnection(MySQLConnectionString))
 			{
-				// Connect to the database
-				conn.Open();
-				// The MySqlCommand class represents a SQL statement to execute against a MySQL database
-				// Read rows - Limit for testing purpose to 15 records
-				MySqlCommand updateCommand = new MySqlCommand($"UPDATE Movies SET WatchTogether={(together ? 1 : 0)} WHERE ID={movieId}", conn);
-				// execute the reader To query the database. Results are usually returned in a MySqlDataReader object, created by ExecuteReader.
-				await updateCommand.ExecuteNonQueryAsync();
-				conn.Close();
+				await conn.OpenAsync();
+				using (MySqlCommand cmd = new MySqlCommand(sql, conn))
+				{
+					foreach (var (name, value) in parameters)
+						cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+					await cmd.ExecuteNonQueryAsync();
+				}
 			}
 		}
 
-		public async Task SetMovieSeenByUser(int movieId, int userId, bool seen)
+		public Task SetTogether(int movieId, bool together)
 		{
-			using (MySqlConnection conn = new MySqlConnection(MySQLConnectionString))
-			{
-				// Connect to the database
-				conn.Open();
-				// The MySqlCommand class represents a SQL statement to execute against a MySQL database
-				string sql;
-				if (seen)
-					sql = $"INSERT INTO MovieSeen (MovieID, UserID) VALUES ({movieId}, {userId})";
-				else
-					sql = $"DELETE FROM MovieSeen WHERE MovieID={movieId} AND UserID={userId}";
-
-				MySqlCommand updateCommand = new MySqlCommand(sql, conn);
-				// execute the reader To query the database. Results are usually returned in a MySqlDataReader object, created by ExecuteReader.
-				await updateCommand.ExecuteNonQueryAsync();
-				conn.Close();
-			}
+			return ExecuteAsync("UPDATE Movies SET WatchTogether=@together WHERE ID=@movieId",
+				("@together", together ? 1 : 0), ("@movieId", movieId));
 		}
 
-		public async Task SetUserWants(int nomId, int userId, bool wants)
+		// INSERT IGNORE: if someone else ticked the same box a moment earlier, the row already exists and that's fine.
+		public Task SetMovieSeenByUser(int movieId, int userId, bool seen)
 		{
-			using (MySqlConnection conn = new MySqlConnection(MySQLConnectionString))
-			{
-				// Connect to the database
-				conn.Open();
-				// The MySqlCommand class represents a SQL statement to execute against a MySQL database
-				string sql;
-				if (wants)
-					sql = $"INSERT INTO UserWantsToWin (NominationID, UserID) VALUES ({nomId}, {userId})";
-				else
-					sql = $"DELETE FROM UserWantsToWin WHERE NominationID={nomId} AND UserID={userId}";
-
-				MySqlCommand updateCommand = new MySqlCommand(sql, conn);
-				// execute the reader To query the database. Results are usually returned in a MySqlDataReader object, created by ExecuteReader.
-				await updateCommand.ExecuteNonQueryAsync();
-				conn.Close();
-			}
+			string sql = seen
+				? "INSERT IGNORE INTO MovieSeen (MovieID, UserID) VALUES (@movieId, @userId)"
+				: "DELETE FROM MovieSeen WHERE MovieID=@movieId AND UserID=@userId";
+			return ExecuteAsync(sql, ("@movieId", movieId), ("@userId", userId));
 		}
 
-		public async Task SetUserThinks(int nomId, int userId, bool thinks)
+		public Task SetUserWants(int nomId, int userId, bool wants)
 		{
-			using (MySqlConnection conn = new MySqlConnection(MySQLConnectionString))
-			{
-				// Connect to the database
-				conn.Open();
-				// The MySqlCommand class represents a SQL statement to execute against a MySQL database
-				string sql;
-				if (thinks)
-					sql = $"INSERT INTO UserThinksWillWin (NominationID, UserID) VALUES ({nomId}, {userId})";
-				else
-					sql = $"DELETE FROM UserThinksWillWin WHERE NominationID={nomId} AND UserID={userId}";
-
-				MySqlCommand updateCommand = new MySqlCommand(sql, conn);
-				// execute the reader To query the database. Results are usually returned in a MySqlDataReader object, created by ExecuteReader.
-				await updateCommand.ExecuteNonQueryAsync();
-				conn.Close();
-			}
+			string sql = wants
+				? "INSERT IGNORE INTO UserWantsToWin (NominationID, UserID) VALUES (@nomId, @userId)"
+				: "DELETE FROM UserWantsToWin WHERE NominationID=@nomId AND UserID=@userId";
+			return ExecuteAsync(sql, ("@nomId", nomId), ("@userId", userId));
 		}
 
-		public async Task SetAvailable(int movieId, string text)
+		public Task SetUserThinks(int nomId, int userId, bool thinks)
 		{
-			using (MySqlConnection conn = new MySqlConnection(MySQLConnectionString))
-			{
-				// Connect to the database
-				conn.Open();
-				// The MySqlCommand class represents a SQL statement to execute against a MySQL database
-				string sql;
-				sql = $"UPDATE Movies SET URL='{text}' WHERE ID={movieId}";
+			string sql = thinks
+				? "INSERT IGNORE INTO UserThinksWillWin (NominationID, UserID) VALUES (@nomId, @userId)"
+				: "DELETE FROM UserThinksWillWin WHERE NominationID=@nomId AND UserID=@userId";
+			return ExecuteAsync(sql, ("@nomId", nomId), ("@userId", userId));
+		}
 
-				MySqlCommand updateCommand = new MySqlCommand(sql, conn);
-				// execute the reader To query the database. Results are usually returned in a MySqlDataReader object, created by ExecuteReader.
-				await updateCommand.ExecuteNonQueryAsync();
-				conn.Close();
-			}
+		public Task SetAvailable(int movieId, string text)
+		{
+			return ExecuteAsync("UPDATE Movies SET URL=@url WHERE ID=@movieId",
+				("@url", text), ("@movieId", movieId));
 		}
 	}
 }

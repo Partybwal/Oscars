@@ -11,6 +11,16 @@
 @inject Database DBConnect
 @inject NavigationManager navigation
 @inject Blazored.SessionStorage.ISessionStorageService sessionStorage
+@inject ChangeNotifier Notifier
+@implements IDisposable
+
+@if (errorMessage != null)
+{
+	<div class="alert alert-danger m-2 d-flex justify-content-between align-items-center">
+		<span>@errorMessage</span>
+		<button type="button" class="btn-close" aria-label="Close" @onclick="() => errorMessage = null"></button>
+	</div>
+}
 
 @if (!DataLoaded)
 {
@@ -37,7 +47,7 @@ else
 				if ((u["ID"] as int?).HasValue)
 				{
 					int uid = (u["ID"] as int?).Value;
-					<td align="center"><input type="checkbox" checked="@(usersWatching[uid])" @onchange="eventArgs => { watchingChanged(uid, (bool)eventArgs.Value); }" /></td>
+					<td align="center"><input type="checkbox" checked="@(usersWatching[uid])" @onchange="eventArgs => watchingChanged(uid, (bool)eventArgs.Value!)" /></td>
 				}
 			}
 		</tr>
@@ -96,10 +106,10 @@ else
 						string availColor = row["Winner"] as sbyte? == 1 ? "#FE6" : ((string.IsNullOrWhiteSpace(row["URL"] as string) || (row["URL"] as string)?.ToLower() == "no") ? "#F00" : "#0F0");
 						bool together = (row["WatchTogether"] as sbyte?) == 1;
 						<tr style="background:@(row["Winner"] as sbyte? == 1 ? "#FE6" : null); color:@(row["Winner"] as sbyte? == 1 ? "#808" : null); font-weight:@(row["Winner"] as sbyte? == 1 ? "bold" : "normal");">
-							<td align="center"><input type="checkbox" @onchange="eventArgs => { togetherChanged(movieId, (bool)eventArgs.Value); }" checked="@together" /></td>
+							<td align="center"><input type="checkbox" @onchange="eventArgs => togetherChanged(movieId, (bool)eventArgs.Value!)" checked="@together" /></td>
 							<td>@row["Title"]</td>
 							<td>@row["Nominee"]</td>
-							<td bgcolor="@availColor"><input style="border:0;background-color:@availColor" type="text" @onchange="eventargs => availableChanged(movieId, eventargs.Value as string)" value="@row["URL"]" /></td>
+							<td bgcolor="@availColor"><input style="border:0;background-color:@availColor" type="text" @onchange="eventargs => availableChanged(movieId, eventargs.Value as string ?? string.Empty)" value="@row["URL"]" /></td>
 							@foreach (DataRow u in UsersParticipating.Rows)
 							{
 								bool seen = false;
@@ -109,7 +119,7 @@ else
 									foreach (int u2 in UsersSeenPerMovie[movieId])
 										if (u2 == uid)
 											seen = true;
-									<td align="center"><input type="checkbox" checked="@(seen)" @onchange="eventArgs => { seenChanged(movieId, uid, (bool)eventArgs.Value); }" /></td>
+									<td align="center"><input type="checkbox" checked="@(seen)" @onchange="eventArgs => seenChanged(movieId, uid, (bool)eventArgs.Value!)" /></td>
 								}
 							}
 							@foreach (DataRow u in UsersParticipating.Rows)
@@ -121,7 +131,7 @@ else
 									foreach (DataRow u2 in UsersWantPerNomination[nomId].Rows)
 										if (u2["ID"] as int? == u["ID"] as int?)
 											wants = true;
-									<td align="center"><input type="checkbox" checked="@(wants)" @onchange="eventArgs => { wantsChanged(nomId, uid, (bool)eventArgs.Value); }" /></td>
+									<td align="center"><input type="checkbox" checked="@(wants)" @onchange="eventArgs => wantsChanged(nomId, uid, (bool)eventArgs.Value!)" /></td>
 								}
 							}
 							@foreach (DataRow u in UsersParticipating.Rows)
@@ -133,7 +143,7 @@ else
 									foreach (DataRow u2 in UsersThinkPerNomination[nomId].Rows)
 										if (u2["ID"] as int? == u["ID"] as int?)
 											thinks = true;
-									<td align="center"><input type="checkbox" checked="@(thinks)" @onchange="eventArgs => { thinksChanged(nomId, uid, (bool)eventArgs.Value); }" /></td>
+									<td align="center"><input type="checkbox" checked="@(thinks)" @onchange="eventArgs => thinksChanged(nomId, uid, (bool)eventArgs.Value!)" /></td>
 								}
 							}
 						</tr>
@@ -159,6 +169,7 @@ else
 	bool DataLoaded;
 	int currentCeremonyId = -1;
 	string ceremonyYear = "";
+	string? errorMessage;
 
 	// Session storage needs JS interop, which isn't available during prerendering,
 	// so the selected ceremony is read and the data loaded after the first render.
@@ -166,6 +177,9 @@ else
 	{
 		if (!firstRender)
 			return;
+
+		// Listen for changes saved from other browsers.
+		Notifier.Changed += OnDataChanged;
 
 		int ceremonyId = -1;
 		if (await sessionStorage.ContainKeyAsync("CurrentCeremonyId"))
@@ -217,16 +231,7 @@ else
 			{
 				int movieId = (int)movie["ID"];
 				if (!UsersSeenPerMovie.ContainsKey(movieId))
-				{
-					DataTable usersSeen = await DBConnect.GetUsersSeen(movieId);
-					UsersSeenPerMovie.Add(movieId, new List<int>());
-					foreach (DataRow r in usersSeen.Rows)
-					{
-						int? uid = r["ID"] as int?;
-						if (uid.HasValue)
-							UsersSeenPerMovie[movieId].Add(uid.Value);
-					}
-				}
+					await LoadUsersSeen(movieId);
 				int nomId = (int)movie["NomId"];
 				if (!UsersWantPerNomination.ContainsKey(nomId))
 					UsersWantPerNomination.Add(nomId, await DBConnect.GetUsersWant(nomId));
@@ -242,73 +247,114 @@ else
 		return id + Oscars.ordinalSuffix(id) + " Academy Awards";
 	}
 
-	public async Task togetherChanged(int movieId, bool together)
+	async Task LoadUsersSeen(int movieId)
 	{
-		// get the checkbox state
-		DBConnect.SetTogether(movieId, together);
-
-		foreach (DataRow cat in Categories.Rows)
-		{
-			MoviesPerCategory[(int)cat["ID"]] = await DBConnect.GetNominations(currentCeremonyId, (int)cat["ID"]);
-			//For each movie:
-			foreach (DataRow movie in MoviesPerCategory[(int)cat["ID"]].Rows)
-			{
-				DataTable users = await DBConnect.GetUsersSeen((int)movie["ID"]);
-				if (!UsersSeenPerMovie.ContainsKey((int)movie["ID"]))
-				{
-					UsersSeenPerMovie.Add((int)movie["ID"], new List<int>());
-					foreach (DataRow user in users.Rows)
-						UsersSeenPerMovie[(int)movie["ID"]].Add((int)user["ID"]);
-				}
-			}
-		}
-
-		navigation.Refresh();
-	}
-
-	public async Task seenChanged(int movieId, int userId, bool seen)
-	{
-		// get the checkbox state
-		DBConnect.SetMovieSeenByUser(movieId, userId, seen);
-		DataTable users = await DBConnect.GetUsersSeen(movieId);
-		UsersSeenPerMovie[movieId].Clear();
-		foreach (DataRow r in users.Rows)
+		DataTable usersSeen = await DBConnect.GetUsersSeen(movieId);
+		var list = new List<int>();
+		foreach (DataRow r in usersSeen.Rows)
 		{
 			int? uid = r["ID"] as int?;
 			if (uid.HasValue)
-				UsersSeenPerMovie[movieId].Add(uid.Value);
+				list.Add(uid.Value);
 		}
-		navigation.Refresh();
+		UsersSeenPerMovie[movieId] = list;
 	}
 
-	public async Task wantsChanged(int nomId, int userId, bool wants)
+	// Runs a save, shows an error if it fails, and tells the other open pages about the change.
+	async Task Save(Func<Task> write, DataChange change)
 	{
-		// get the checkbox state
-		DBConnect.SetUserWants(nomId, userId, wants);
-		DataTable users = await DBConnect.GetUsersWant(nomId);
-		UsersWantPerNomination[nomId] = users;
-		navigation.Refresh();
+		try
+		{
+			await write();
+			await ApplyChange(change);
+			Notifier.Notify(change);
+		}
+		catch (Exception ex)
+		{
+			errorMessage = $"Couldn't save the change: {ex.Message}. Reload the page to see what is actually saved.";
+		}
 	}
 
-	public async Task thinksChanged(int nomId, int userId, bool thinks)
+	// Updates this page's data after a change, whether it was made here or in another browser.
+	async Task ApplyChange(DataChange change)
 	{
-		// get the checkbox state
-		DBConnect.SetUserThinks(nomId, userId, thinks);
-		DataTable users = await DBConnect.GetUsersThink(nomId);
-		UsersThinkPerNomination[nomId] = users;
-		navigation.Refresh();
+		switch (change.Kind)
+		{
+			case ChangeKind.MovieSeen:
+				if (UsersSeenPerMovie.ContainsKey(change.Id))
+					await LoadUsersSeen(change.Id);
+				break;
+			case ChangeKind.MovieTogether:
+				foreach (DataTable table in MoviesPerCategory.Values)
+					table.SetMovieValue("ID", change.Id, "WatchTogether", change.Value);
+				break;
+			case ChangeKind.MovieAvailable:
+				foreach (DataTable table in MoviesPerCategory.Values)
+					table.SetMovieValue("ID", change.Id, "URL", change.Value);
+				break;
+			case ChangeKind.UserWants:
+				if (UsersWantPerNomination.ContainsKey(change.Id))
+					UsersWantPerNomination[change.Id] = await DBConnect.GetUsersWant(change.Id);
+				break;
+			case ChangeKind.UserThinks:
+				if (UsersThinkPerNomination.ContainsKey(change.Id))
+					UsersThinkPerNomination[change.Id] = await DBConnect.GetUsersThink(change.Id);
+				break;
+		}
 	}
 
-	public async Task availableChanged(int movieId, string text)
+	// Called when another browser saved something.
+	Task OnDataChanged(DataChange change)
 	{
-		// get the checkbox state
-		DBConnect.SetAvailable(movieId, text);
-		navigation.Refresh();
+		if (change.Sender == this)
+			return Task.CompletedTask;
+		return InvokeAsync(async () =>
+		{
+			if (!DataLoaded)
+				return;
+			await ApplyChange(change);
+			StateHasChanged();
+		});
+	}
+
+	public Task togetherChanged(int movieId, bool together)
+	{
+		return Save(() => DBConnect.SetTogether(movieId, together),
+			new DataChange(ChangeKind.MovieTogether, movieId, together, this));
+	}
+
+	public Task seenChanged(int movieId, int userId, bool seen)
+	{
+		return Save(() => DBConnect.SetMovieSeenByUser(movieId, userId, seen),
+			new DataChange(ChangeKind.MovieSeen, movieId, null, this));
+	}
+
+	public Task wantsChanged(int nomId, int userId, bool wants)
+	{
+		return Save(() => DBConnect.SetUserWants(nomId, userId, wants),
+			new DataChange(ChangeKind.UserWants, nomId, null, this));
+	}
+
+	public Task thinksChanged(int nomId, int userId, bool thinks)
+	{
+		return Save(() => DBConnect.SetUserThinks(nomId, userId, thinks),
+			new DataChange(ChangeKind.UserThinks, nomId, null, this));
+	}
+
+	public Task availableChanged(int movieId, string text)
+	{
+		return Save(() => DBConnect.SetAvailable(movieId, text),
+			new DataChange(ChangeKind.MovieAvailable, movieId, text, this));
 	}
 
 	public async Task watchingChanged(int userId, bool watching)
 	{
 		usersWatching[userId] = watching;
 		await sessionStorage.SetItemAsync<Dictionary<int, bool>>("UsersWatching", usersWatching);
+	}
+
+	public void Dispose()
+	{
+		Notifier.Changed -= OnDataChanged;
 	}
 }
