@@ -21,5 +21,11 @@ RUN dotnet publish "./Oscars.csproj" -c $BUILD_CONFIGURATION -o /app/publish /p:
 
 FROM base AS final
 WORKDIR /app
+# Folder for the login-cookie encryption keys. Mount a volume here (e.g. -v oscars-keys:/keys)
+# so logins survive container updates.
+USER root
+RUN mkdir -p /keys && chown app:app /keys
+USER app
+ENV DataProtectionKeysPath=/keys
 COPY --from=publish /app/publish .
 ENTRYPOINT ["dotnet", "Oscars.dll"]

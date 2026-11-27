@@ -1,0 +1,93 @@
+﻿@page "/login"
+@attribute [AllowAnonymous]
+
+@using System.Security.Claims
+@using System.Security.Cryptography
+@using System.Text
+@using Microsoft.AspNetCore.Authentication
+@using Microsoft.AspNetCore.Authentication.Cookies
+@using Microsoft.AspNetCore.Authorization
+
+@inject IConfiguration Configuration
+@inject NavigationManager Navigation
+
+@* Rendered on the server without interactivity, so it can set the login cookie. *@
+
+<PageTitle>Log in</PageTitle>
+
+<div class="m-4" style="max-width:320px">
+	<h2>Oscars</h2>
+	<p>Enter the site password. This browser will remember it.</p>
+
+	@if (errorMessage != null)
+	{
+		<div class="alert alert-danger">@errorMessage</div>
+	}
+
+	<EditForm Model="Input" FormName="login" OnSubmit="LogIn">
+		<InputText type="password" @bind-Value="Input!.Password" class="form-control mb-2" placeholder="Password" autocomplete="current-password" autofocus />
+		<button type="submit" class="btn btn-primary">Log in</button>
+	</EditForm>
+</div>
+
+@code {
+
+	[CascadingParameter]
+	private HttpContext? HttpContext { get; set; }
+
+	[SupplyParameterFromForm]
+	private LoginModel? Input { get; set; }
+
+	[SupplyParameterFromQuery]
+	private string? ReturnUrl { get; set; }
+
+	string? errorMessage;
+
+	protected override void OnInitialized()
+	{
+		Input ??= new LoginModel();
+	}
+
+	async Task LogIn()
+	{
+		string? sitePassword = Configuration["SitePassword"];
+		if (string.IsNullOrEmpty(sitePassword))
+		{
+			errorMessage = "The site password hasn't been set up on the server.";
+			return;
+		}
+		if (!PasswordMatches(Input?.Password ?? "", sitePassword))
+		{
+			await Task.Delay(1000); // slows down anyone trying to guess
+			errorMessage = "Wrong password.";
+			return;
+		}
+
+		var identity = new ClaimsIdentity(new[] { new Claim(ClaimTypes.Name, "Friend") }, CookieAuthenticationDefaults.AuthenticationScheme);
+		await HttpContext!.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity),
+			new AuthenticationProperties { IsPersistent = true });
+
+		Navigation.NavigateTo(SafeReturnUrl(), forceLoad: true);
+	}
+
+	// Compares hashes in constant time, so response timing doesn't reveal anything about the password.
+	static bool PasswordMatches(string given, string expected)
+	{
+		return CryptographicOperations.FixedTimeEquals(
+			SHA256.HashData(Encoding.UTF8.GetBytes(given)),
+			SHA256.HashData(Encoding.UTF8.GetBytes(expected)));
+	}
+
+	// Only allow going back to a page on this site.
+	string SafeReturnUrl()
+	{
+		if (!string.IsNullOrEmpty(ReturnUrl) && ReturnUrl.StartsWith("/") && !ReturnUrl.StartsWith("//") && !ReturnUrl.StartsWith("/\\"))
+			return ReturnUrl;
+		return "/";
+	}
+
+	class LoginModel
+	{
+		public string? Password { get; set; }
+	}
+}

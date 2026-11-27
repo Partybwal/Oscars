@@ -10,11 +10,13 @@ namespace Oscars.Data
 
 		private readonly string MySQLConnectionString;
 
-		public Database()
+		public Database(IConfiguration configuration)
 		{
-			//MySQLConnectionString = "Server=127.0.0.1; Database=employees; Uid=usrEmployees; Pwd=password;";
-			//MySQLConnectionString = "Server=dynamicentertainment.se; Database=Oscars; Uid=OscarsServer; Pwd=Snygg1ng!;";
-			MySQLConnectionString = "Server=192.168.68.101; Database=Oscars; Uid=OscarsServer; Pwd=Snygg1ng!;";
+			// Never put the connection string in the source code (the repo is public).
+			// Locally: user secrets ("Manage User Secrets" in Visual Studio), key ConnectionStrings:Oscars.
+			// Docker: environment variable ConnectionStrings__Oscars.
+			MySQLConnectionString = configuration.GetConnectionString("Oscars")
+				?? throw new InvalidOperationException("The connection string 'Oscars' is not configured. Set ConnectionStrings:Oscars in user secrets, or the environment variable ConnectionStrings__Oscars.");
 		}
 
 		public async Task<DataTable> GetCeremonies()

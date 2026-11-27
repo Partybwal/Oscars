@@ -1,4 +1,7 @@
 ﻿using Blazored.SessionStorage;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Oscars.Components;
 using Oscars.Data;
 
@@ -11,6 +14,30 @@ builder.Services.AddRazorComponents()
 builder.Services.AddScoped<Database>();
 builder.Services.AddSingleton<ChangeNotifier>();
 builder.Services.AddBlazoredSessionStorage();
+
+// The whole site is behind one shared password (configuration key "SitePassword").
+// After logging in, the browser keeps a login cookie for a year, renewed on each visit,
+// so everyone only has to enter the password once per browser.
+builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
+  .AddCookie(options =>
+  {
+    options.LoginPath = "/login";
+    options.Cookie.Name = "Oscars.Auth";
+    options.ExpireTimeSpan = TimeSpan.FromDays(365);
+    options.SlidingExpiration = true;
+  });
+builder.Services.AddAuthorization(options =>
+{
+  // Every page requires login, except pages marked [AllowAnonymous] (only the login page).
+  options.FallbackPolicy = new AuthorizationPolicyBuilder().RequireAuthenticatedUser().Build();
+});
+
+// The login cookie is encrypted with keys that must survive restarts and new container versions,
+// otherwise everyone has to log in again after each deploy. The Dockerfile sets this to /keys,
+// which should be a mounted volume.
+var keysPath = builder.Configuration["DataProtectionKeysPath"];
+if (!string.IsNullOrEmpty(keysPath))
+  builder.Services.AddDataProtection().PersistKeysToFileSystem(new DirectoryInfo(keysPath));
 
 var app = builder.Build();
 
@@ -25,6 +52,8 @@ if (!app.Environment.IsDevelopment())
 app.UseHttpsRedirection();
 
 app.UseStaticFiles();
+app.UseAuthentication();
+app.UseAuthorization();
 app.UseAntiforgery();
 
 app.MapRazorComponents<App>()
