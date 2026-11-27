@@ -12,6 +12,15 @@
 @inject NavigationManager navigation
 @inject Blazored.SessionStorage.ISessionStorageService sessionStorage
 
+@if (!DataLoaded)
+{
+	<p class="m-2">Loading…</p>
+}
+else
+{
+	<h2 class="m-2">@IDToString(currentCeremonyId)@(string.IsNullOrEmpty(ceremonyYear) ? "" : " – " + ceremonyYear)</h2>
+}
+
 <table class="table-sm table-bordered m-2">
 	<thead>
 		<tr bgcolor="#333">
@@ -149,89 +158,80 @@
 	Dictionary<int, bool> usersWatching = new Dictionary<int, bool>();
 	bool DataLoaded;
 	int currentCeremonyId = -1;
+	string ceremonyYear = "";
+
+	// Session storage needs JS interop, which isn't available during prerendering,
+	// so the selected ceremony is read and the data loaded after the first render.
 	protected override async Task OnAfterRenderAsync(bool firstRender)
 	{
-		bool stateChanged = false;
+		if (!firstRender)
+			return;
+
+		int ceremonyId = -1;
 		if (await sessionStorage.ContainKeyAsync("CurrentCeremonyId"))
+			ceremonyId = await sessionStorage.GetItemAsync<int>("CurrentCeremonyId");
+		if (ceremonyId <= 0)
 		{
-			int prevCeremonyId = currentCeremonyId;
-			currentCeremonyId = await sessionStorage.GetItemAsync<int>("CurrentCeremonyId");
-			if (currentCeremonyId != prevCeremonyId)
-				stateChanged = true;
+			var ceremonies = await DBConnect.GetCeremonies();
+			ceremonyId = (int)ceremonies.Rows[0]["ID"];
+			await sessionStorage.SetItemAsync<int>("CurrentCeremonyId", ceremonyId);
 		}
-		if (currentCeremonyId == -1)
-		{
-			var Ceremonies = await DBConnect.GetCeremonies();
-			currentCeremonyId = (int)Ceremonies.Rows[0]["ID"];
-			await sessionStorage.SetItemAsync<int>("CurrentCeremonyId", currentCeremonyId);
-			stateChanged = true;
-		}
+
+		Dictionary<int, bool>? storedWatching = null;
 		if (await sessionStorage.ContainKeyAsync("UsersWatching"))
-		{
-			int oldCount = usersWatching.Count;
-			usersWatching = await sessionStorage.GetItemAsync<Dictionary<int, bool>>("UsersWatching");
-			if (usersWatching.Count != oldCount)
-				stateChanged = true;
-		}
-		else
-			await sessionStorage.SetItemAsync<Dictionary<int, bool>>("UsersWatching", usersWatching);
-/*		if (await sessionStorage.ContainKeyAsync("UsersSeenPerMovie"))
-		{
-			UsersSeenPerMovie = await sessionStorage.GetItemAsync<Dictionary<int, List<int>>>("UsersSeenPerMovie");
-			DataLoaded = true;
-			stateChanged = true;
-		}
-//		else if (DataLoaded)
-//			await sessionStorage.SetItemAsync<Dictionary<int, List<int>>>("UsersSeenPerMovie", UsersSeenPerMovie);
-*/
-		if (stateChanged)
-			StateHasChanged();
+			storedWatching = await sessionStorage.GetItemAsync<Dictionary<int, bool>>("UsersWatching");
+
+		await LoadData(ceremonyId, storedWatching);
+		await sessionStorage.SetItemAsync<Dictionary<int, bool>>("UsersWatching", usersWatching);
+		StateHasChanged();
 	}
 
-	protected override async Task OnInitializedAsync()
+	async Task LoadData(int ceremonyId, Dictionary<int, bool>? storedWatching)
 	{
-		if (currentCeremonyId == -1)
-		{
-			var Ceremonies = await DBConnect.GetCeremonies();
-			currentCeremonyId = (int)Ceremonies.Rows[0]["ID"];
-		}
+		DataLoaded = false;
+		currentCeremonyId = ceremonyId;
+		var ceremonyRows = (await DBConnect.GetCeremonies()).Select($"ID = {currentCeremonyId}");
+		ceremonyYear = ceremonyRows.Length > 0 ? Oscars.ceremonyYear(ceremonyRows[0]["Date"]) : "";
+		MoviesPerCategory.Clear();
+		UsersSeenPerMovie.Clear();
+		UsersWantPerNomination.Clear();
+		UsersThinkPerNomination.Clear();
+
 		Nominations = await DBConnect.GetNominations(currentCeremonyId);
 
-		//Get the users participating the selected year:
+		//Get the users participating the selected year. Keep any saved "watching" ticks,
+		//and make sure every participant of this year has an entry:
 		UsersParticipating = await DBConnect.GetUsersParticipating(currentCeremonyId);
+		usersWatching = storedWatching ?? new Dictionary<int, bool>();
 		foreach (DataRow user in UsersParticipating.Rows)
-			usersWatching.Add((int)user["ID"], false);
+			usersWatching.TryAdd((int)user["ID"], false);
 
 		//Get the categories for the selected year:
 		Categories = await DBConnect.GetCategories(currentCeremonyId);
 		//For each currentCategoryId:
 		foreach (DataRow cat in Categories.Rows)
 		{
-			MoviesPerCategory.Add((int)cat["ID"], await DBConnect.GetNominations(currentCeremonyId, (int)cat["ID"]));
+			MoviesPerCategory[(int)cat["ID"]] = await DBConnect.GetNominations(currentCeremonyId, (int)cat["ID"]);
 			//For each movie:
 			foreach (DataRow movie in MoviesPerCategory[(int)cat["ID"]].Rows)
 			{
 				int movieId = (int)movie["ID"];
-				if (!DataLoaded)
+				if (!UsersSeenPerMovie.ContainsKey(movieId))
 				{
 					DataTable usersSeen = await DBConnect.GetUsersSeen(movieId);
-					if (!UsersSeenPerMovie.ContainsKey(movieId))
+					UsersSeenPerMovie.Add(movieId, new List<int>());
+					foreach (DataRow r in usersSeen.Rows)
 					{
-						UsersSeenPerMovie.Add(movieId, new List<int>());
-						foreach (DataRow r in usersSeen.Rows)
-						{
-							int? uid = r["ID"] as int?;
-							if (uid.HasValue)
-								UsersSeenPerMovie[movieId].Add(uid.Value);
-						}
+						int? uid = r["ID"] as int?;
+						if (uid.HasValue)
+							UsersSeenPerMovie[movieId].Add(uid.Value);
 					}
 				}
-				DataTable usersWant = await DBConnect.GetUsersWant((int)movie["NomId"]);
-				if (!UsersWantPerNomination.ContainsKey((int)movie["NomId"]))
-					UsersWantPerNomination.Add((int)movie["NomId"], usersWant);
-				DataTable usersThink = await DBConnect.GetUsersThink((int)movie["NomId"]);
-				if (!UsersThinkPerNomination.ContainsKey((int)movie["NomId"]))
-					UsersThinkPerNomination.Add((int)movie["NomId"], usersThink);
+				int nomId = (int)movie["NomId"];
+				if (!UsersWantPerNomination.ContainsKey(nomId))
+					UsersWantPerNomination.Add(nomId, await DBConnect.GetUsersWant(nomId));
+				if (!UsersThinkPerNomination.ContainsKey(nomId))
+					UsersThinkPerNomination.Add(nomId, await DBConnect.GetUsersThink(nomId));
 			}
 		}
 		DataLoaded = true;

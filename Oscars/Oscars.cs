@@ -22,5 +22,16 @@ namespace Oscars
 				};
 		}
 
+		// Returns the year of a ceremony's Date value, or "" if it can't be read.
+		public static string ceremonyYear(object? date)
+		{
+			return date switch
+			{
+				DateTime d => d.Year.ToString(),
+				MySql.Data.Types.MySqlDateTime m when m.IsValidDateTime => m.Year.ToString(),
+				_ => DateTime.TryParse(date?.ToString(), out var parsed) ? parsed.Year.ToString() : ""
+			};
+		}
+
 	}
 }

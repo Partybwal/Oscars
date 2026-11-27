@@ -34,7 +34,7 @@
 					string? host = row["Host"].ToString();
 					string? date = row["Date"].ToString();
 
-					<tr>
+					<tr class="@(iid == currentCeremonyId ? "table-warning" : null)">
 						<th scope="row"><a href="" @onclick="() => SetCurrentCeremony(iid)" @onclick:preventDefault>@id</a></th>
 						<td>@row["host"]</td>
 						<td>@date</td>
@@ -50,9 +50,21 @@
 @code {
 
 	DataTable CeremoniesTable = new DataTable();
+	int currentCeremonyId = -1;
+
 	protected override async Task OnInitializedAsync()
 	{
 		CeremoniesTable = await DBConnect.GetCeremonies();
+	}
+
+	// Session storage can only be read after the first render (needs JS interop).
+	protected override async Task OnAfterRenderAsync(bool firstRender)
+	{
+		if (firstRender && await sessionStorage.ContainKeyAsync("CurrentCeremonyId"))
+		{
+			currentCeremonyId = await sessionStorage.GetItemAsync<int>("CurrentCeremonyId");
+			StateHasChanged();
+		}
 	}
 
 	protected string IDToString(int id)
@@ -60,9 +72,9 @@
 		return id + Oscars.ordinalSuffix(id) + " Academy Awards";
 	}
 
-	protected void SetCurrentCeremony(int id)
+	protected async Task SetCurrentCeremony(int id)
 	{
-		sessionStorage.SetItemAsync<int>("CurrentCeremonyId", id);
-		StateHasChanged();
+		await sessionStorage.SetItemAsync<int>("CurrentCeremonyId", id);
+		navigation.NavigateTo("");
 	}
 }

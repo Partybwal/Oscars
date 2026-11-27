@@ -14,7 +14,7 @@ namespace Oscars.Data
 		{
 			//MySQLConnectionString = "Server=127.0.0.1; Database=employees; Uid=usrEmployees; Pwd=password;";
 			//MySQLConnectionString = "Server=dynamicentertainment.se; Database=Oscars; Uid=OscarsServer; Pwd=Snygg1ng!;";
-			MySQLConnectionString = "Server=192.168.1.101; Database=Oscars; Uid=OscarsServer; Pwd=Snygg1ng!;";
+			MySQLConnectionString = "Server=192.168.68.101; Database=Oscars; Uid=OscarsServer; Pwd=Snygg1ng!;";
 		}
 
 		public async Task<DataTable> GetCeremonies()
@@ -185,7 +185,7 @@ namespace Oscars.Data
 			return dt;
 		}
 
-		public async Task<DataTable> GetMovieWins(int movieId)
+		public async Task<DataTable> GetMovieWins(int movieId, int ceremonyId)
 		{
 			DataTable dt = new DataTable();
 			using (MySqlConnection conn = new MySqlConnection(MySQLConnectionString))
@@ -194,7 +194,7 @@ namespace Oscars.Data
 				conn.Open();
 				// The MySqlCommand class represents a SQL statement to execute against a MySQL database
 				// Read rows - Limit for testing purpose to 15 records
-				MySqlCommand selectCommand = new MySqlCommand($"SELECT Winner, Categories.Name FROM Nominations INNER JOIN Categories ON Categories.ID = Nominations.CategoryID WHERE MovieID={movieId};", conn);
+				MySqlCommand selectCommand = new MySqlCommand($"SELECT Winner, Categories.Name FROM Nominations INNER JOIN Categories ON Categories.ID = Nominations.CategoryID WHERE MovieID={movieId} AND CeremonyID={ceremonyId};", conn);
 				// execute the reader To query the database. Results are usually returned in a MySqlDataReader object, created by ExecuteReader.
 				using (var rdr = await selectCommand.ExecuteReaderAsync())
 				{
