@@ -22,6 +22,12 @@ builder.Services.AddHttpClient<WikipediaImporter>(client =>
   client.DefaultRequestHeaders.UserAgent.ParseAdd("OscarsWatchList/1.0 (+https://github.com/Partybwal/Oscars)");
   client.Timeout = TimeSpan.FromSeconds(30);
 });
+// Facts about a movie (runtime, director...) from Wikidata, for the movie page.
+builder.Services.AddHttpClient<MovieInfoService>(client =>
+{
+  client.DefaultRequestHeaders.UserAgent.ParseAdd("OscarsWatchList/1.0 (+https://github.com/Partybwal/Oscars)");
+  client.Timeout = TimeSpan.FromSeconds(15);
+});
 
 // The whole site is behind one shared password (configuration key "SitePassword").
 // After logging in, the browser keeps a login cookie for a year, renewed on each visit,

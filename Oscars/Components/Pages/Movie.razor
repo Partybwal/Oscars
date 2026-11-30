@@ -1,0 +1,420 @@
+﻿@page "/movie/{MovieId:int}"
+@rendermode InteractiveServer
+
+@using System.Data;
+@using Data;
+
+@inject Database DBConnect
+@inject MovieInfoService MovieInfo
+@inject ChangeNotifier Notifier
+@implements IDisposable
+
+<PageTitle>@(string.IsNullOrEmpty(title) ? "Movie" : title)</PageTitle>
+
+<div class="container-fluid" style="max-width:1100px">
+
+	@* A plain browser button: back to the page you came from, or Home when the movie was opened directly. *@
+	<button type="button" class="btn btn-link px-0 mt-1" onclick="if (history.length > 1) { history.back(); } else { location.href = './'; }">← Back</button>
+
+	@if (errorMessage != null)
+	{
+		<div class="alert alert-danger d-flex justify-content-between align-items-center">
+			<span>@errorMessage</span>
+			<button type="button" class="btn-close" aria-label="Close" @onclick="() => errorMessage = null"></button>
+		</div>
+	}
+
+	@if (!loaded)
+	{
+		<p>Loading…</p>
+	}
+	else if (notFound)
+	{
+		<p>There's no movie with number @MovieId.</p>
+	}
+	else
+	{
+		<div class="d-flex align-items-baseline gap-3 flex-wrap mt-2">
+			<h1 class="m-0" style="color:#eee">@title</h1>
+			@if (facts?.Released != null)
+			{
+				<span style="font-size:1.4rem;color:#999">@facts.Released.Value.Year</span>
+			}
+		</div>
+
+		@if (ceremonies.Count > 0)
+		{
+			CeremonyNominations latest = ceremonies[0];
+			<div class="d-flex gap-3 flex-wrap mt-2">
+				<span>@CeremonyName(latest)</span>
+				<span style="color:#999">@latest.Rows.Count nomination@(latest.Rows.Count == 1 ? "" : "s")</span>
+				@if (latest.Rows.Any(r => r.Winner))
+				{
+					int wins = latest.Rows.Count(r => r.Winner);
+					<span style="color:#FE6;font-weight:bold">@wins win@(wins == 1 ? "" : "s")</span>
+				}
+			</div>
+		}
+
+		<div class="d-flex gap-2 flex-wrap mt-3">
+			@if (imdbId != null)
+			{
+				<a class="btn fw-bold" style="background:#f5c518;color:#111" href="https://www.imdb.com/title/@imdbId/" target="_blank" rel="noopener">IMDb</a>
+			}
+			@if (facts?.WikipediaUrl != null)
+			{
+				<a class="btn btn-outline-light" href="@facts.WikipediaUrl" target="_blank" rel="noopener">Wikipedia</a>
+			}
+		</div>
+
+		@* Facts from Wikidata, loaded after the rest of the page. *@
+		@if (factsLoading)
+		{
+			<p class="mt-3" style="color:#999">Looking up facts…</p>
+		}
+		else if (facts != null)
+		{
+			<div class="row g-2 mt-3">
+				@FactBox("Runtime", facts.RuntimeText)
+				@FactBox("Director", facts.Directors)
+				@FactBox("Released", facts.Released?.ToString("d MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture))
+				@FactBox("Genre", facts.Genres)
+			</div>
+			@if (facts.Summary != null)
+			{
+				<p class="mt-3 mb-0" style="line-height:1.5">
+					@facts.Summary
+					<a href="@facts.WikipediaUrl" target="_blank" rel="noopener" style="white-space:nowrap">From Wikipedia</a>
+				</p>
+			}
+		}
+		else if (factsMessage != null)
+		{
+			<p class="mt-3" style="color:#999">@factsMessage</p>
+		}
+
+		<section class="mt-4 p-3" style="background:#1c1c1c;border:1px solid #2c2c2c;border-radius:8px">
+			<h2 class="h4" style="color:#eee">Watching</h2>
+			<div class="d-flex gap-3 flex-wrap align-items-end">
+				<div style="flex:1 1 280px">
+					<label for="available" class="form-label" style="color:#999">Available</label>
+					<input id="available" type="text" class="form-control" style="background-color:@AvailableColor;color:#000;border:0"
+						   value="@available" @onchange="eventArgs => AvailableChanged(eventArgs.Value as string ?? string.Empty)" />
+				</div>
+				@if (AvailableLink != null)
+				{
+					<a class="btn btn-outline-light" href="@AvailableLink" target="_blank" rel="noopener">Open link</a>
+				}
+				<div class="form-check mb-2">
+					<input id="together" class="form-check-input" type="checkbox" checked="@together" @onchange="eventArgs => TogetherChanged((bool)eventArgs.Value!)" />
+					<label class="form-check-label" for="together">Watch together</label>
+				</div>
+			</div>
+
+			@if (watchers.Count > 0)
+			{
+				<div class="mt-3" style="color:#999">Sett</div>
+				<div class="d-flex gap-4 flex-wrap mt-1">
+					@foreach (Person person in watchers)
+					{
+						<div class="form-check">
+							<input id="seen-@person.Id" class="form-check-input" type="checkbox" checked="@seenBy.Contains(person.Id)"
+								   @onchange="eventArgs => SeenChanged(person.Id, (bool)eventArgs.Value!)" />
+							<label class="form-check-label" for="seen-@person.Id">@person.Name</label>
+						</div>
+					}
+				</div>
+			}
+		</section>
+
+		@if (ceremonies.Count == 0)
+		{
+			<p class="mt-4">This movie has no nominations.</p>
+		}
+		@foreach (CeremonyNominations ceremony in ceremonies)
+		{
+			<h2 class="h4 mt-4" style="color:#eee">Nominations at the @CeremonyName(ceremony)</h2>
+			<div style="overflow-x:auto">
+				<table class="table-sm table-bordered">
+					<thead>
+						<tr bgcolor="#333">
+							<th rowspan="2">Category</th>
+							<th rowspan="2">Nominee</th>
+							@if (ceremony.People.Count > 0)
+							{
+								<th colspan="@ceremony.People.Count" class="text-center">Vill ska vinna</th>
+								<th colspan="@ceremony.People.Count" class="text-center">Tror kommer vinna</th>
+							}
+						</tr>
+						<tr bgcolor="#333">
+							@foreach (Person person in ceremony.People)
+							{
+								<th width="40" class="text-center">@person.ShortName</th>
+							}
+							@foreach (Person person in ceremony.People)
+							{
+								<th width="40" class="text-center">@person.ShortName</th>
+							}
+						</tr>
+					</thead>
+					<tbody>
+						@foreach (NominationRow row in ceremony.Rows)
+						{
+							int nomId = row.NomId;
+							<tr style="background:@(row.Winner ? "#FE6" : null); color:@(row.Winner ? "#808" : null); font-weight:@(row.Winner ? "bold" : "normal");">
+								<td>@row.Category@(row.Winner ? " – winner" : "")</td>
+								<td>@row.Nominee</td>
+								@foreach (Person person in ceremony.People)
+								{
+									int uid = person.Id;
+									<td align="center"><input type="checkbox" aria-label="@person.Name vill ska vinna" checked="@wants[nomId].Contains(uid)" @onchange="eventArgs => WantsChanged(nomId, uid, (bool)eventArgs.Value!)" /></td>
+								}
+								@foreach (Person person in ceremony.People)
+								{
+									int uid = person.Id;
+									<td align="center"><input type="checkbox" aria-label="@person.Name tror kommer vinna" checked="@thinks[nomId].Contains(uid)" @onchange="eventArgs => ThinksChanged(nomId, uid, (bool)eventArgs.Value!)" /></td>
+								}
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+		<div class="mb-5"></div>
+	}
+</div>
+
+@code {
+
+	[Parameter]
+	public int MovieId { get; set; }
+
+	record Person(int Id, string Name, string ShortName);
+
+	class NominationRow
+	{
+		public int NomId { get; set; }
+		public string Category { get; set; } = "";
+		public string? Nominee { get; set; }
+		public bool Winner { get; set; }
+	}
+
+	class CeremonyNominations
+	{
+		public int Id { get; set; }
+		public string Year { get; set; } = "";
+		public List<NominationRow> Rows { get; } = new();
+		public List<Person> People { get; set; } = new();
+	}
+
+	bool loaded;
+	bool notFound;
+	string? errorMessage;
+
+	string title = "";
+	string? imdbId;
+	string? available;
+	bool together;
+	List<CeremonyNominations> ceremonies = new();
+	List<Person> watchers = new();         // the people taking part in the movie's latest ceremony
+	List<int> seenBy = new();
+	Dictionary<int, HashSet<int>> wants = new();   // nomination ID → user IDs
+	Dictionary<int, HashSet<int>> thinks = new();
+
+	MovieFacts? facts;
+	bool factsLoading;
+	string? factsMessage;
+
+	// Same colours as the Available column on the other pages.
+	string AvailableColor => string.IsNullOrWhiteSpace(available) || available.Trim().ToLower() == "no" ? "#F00" : "#0F0";
+
+	// A web address in the free-text Available field gets an "Open link" button.
+	string? AvailableLink => Uri.TryCreate(available?.Trim(), UriKind.Absolute, out Uri? uri) && (uri.Scheme == "http" || uri.Scheme == "https") ? uri.ToString() : null;
+
+	string CeremonyName(CeremonyNominations c) => c.Id + Oscars.ordinalSuffix(c.Id) + " Academy Awards" + (c.Year.Length > 0 ? " – " + c.Year : "");
+
+	RenderFragment FactBox(string label, string? value) => __builder =>
+	{
+		if (string.IsNullOrEmpty(value))
+			return;
+		<div class="col-6 col-md-3">
+			<div class="p-2 h-100" style="background:#1c1c1c;border:1px solid #2c2c2c;border-radius:8px">
+				<div class="small text-uppercase" style="color:#999">@label</div>
+				<div style="color:#eee;font-size:1.1rem">@value</div>
+			</div>
+		</div>
+	};
+
+	// Loaded after the first render, like the other pages, so the page appears at once.
+	protected override async Task OnAfterRenderAsync(bool firstRender)
+	{
+		if (!firstRender)
+			return;
+		Notifier.Changed += OnDataChanged;
+		try
+		{
+			await LoadData();
+		}
+		catch (Exception ex)
+		{
+			errorMessage = $"Couldn't load the movie: {ex.Message}";
+		}
+		loaded = true;
+		StateHasChanged();
+		await LoadFacts();
+	}
+
+	async Task LoadData()
+	{
+		DataTable movie = await DBConnect.GetMovie(MovieId);
+		if (movie.Rows.Count == 0)
+		{
+			notFound = true;
+			return;
+		}
+		DataRow m = movie.Rows[0];
+		title = m["Title"] as string ?? "";
+		imdbId = string.IsNullOrWhiteSpace(m["ImdbId"] as string) ? null : ((string)m["ImdbId"]).Trim();
+		available = m["URL"] as string;
+		together = (m["WatchTogether"] as sbyte?) == 1;
+
+		ceremonies.Clear();
+		foreach (DataRow row in (await DBConnect.GetMovieNominations(MovieId)).Rows)
+		{
+			int ceremonyId = (int)row["CeremonyID"];
+			CeremonyNominations? ceremony = ceremonies.FirstOrDefault(c => c.Id == ceremonyId);
+			if (ceremony == null)
+			{
+				ceremony = new CeremonyNominations { Id = ceremonyId, Year = Oscars.ceremonyYear(row["CeremonyDate"]) };
+				ceremonies.Add(ceremony);
+			}
+			ceremony.Rows.Add(new NominationRow
+			{
+				NomId = (int)row["NomId"],
+				Category = row["Category"] as string ?? "",
+				Nominee = row["Nominee"] as string,
+				Winner = row["Winner"] as sbyte? == 1
+			});
+		}
+
+		foreach (CeremonyNominations ceremony in ceremonies)
+		{
+			ceremony.People = new List<Person>();
+			foreach (DataRow u in (await DBConnect.GetUsersParticipating(ceremony.Id)).Rows)
+				if (u["ID"] is int uid)
+					ceremony.People.Add(new Person(uid, u["Name"] as string ?? "", u["ShortName"] as string ?? ""));
+			foreach (NominationRow row in ceremony.Rows)
+			{
+				wants[row.NomId] = await UserIds(DBConnect.GetUsersWant(row.NomId));
+				thinks[row.NomId] = await UserIds(DBConnect.GetUsersThink(row.NomId));
+			}
+		}
+		watchers = ceremonies.Count > 0 ? ceremonies[0].People : new List<Person>();
+		seenBy = (await UserIds(DBConnect.GetUsersSeen(MovieId))).ToList();
+	}
+
+	static async Task<HashSet<int>> UserIds(Task<DataTable> query)
+	{
+		var ids = new HashSet<int>();
+		foreach (DataRow r in (await query).Rows)
+			if (r["ID"] is int id)
+				ids.Add(id);
+		return ids;
+	}
+
+	async Task LoadFacts()
+	{
+		if (imdbId == null)
+		{
+			factsMessage = "No IMDb ID for this movie, so no facts to show.";
+			StateHasChanged();
+			return;
+		}
+		factsLoading = true;
+		StateHasChanged();
+		try
+		{
+			facts = await MovieInfo.GetFacts(imdbId);
+			if (facts == null)
+				factsMessage = "Wikidata doesn't know this movie.";
+		}
+		catch (Exception ex)
+		{
+			factsMessage = $"Couldn't look up facts on Wikidata ({ex.Message}).";
+		}
+		factsLoading = false;
+		StateHasChanged();
+	}
+
+	// ---------------------------------------------------------------- Saving, same as on the other pages
+
+	async Task Save(Func<Task> write, DataChange change)
+	{
+		try
+		{
+			await write();
+			await ApplyChange(change);
+			Notifier.Notify(change);
+		}
+		catch (Exception ex)
+		{
+			errorMessage = $"Couldn't save the change: {ex.Message}. Reload the page to see what is actually saved.";
+		}
+	}
+
+	// Updates this page after a change, whether it was made here or in another browser.
+	async Task ApplyChange(DataChange change)
+	{
+		switch (change.Kind)
+		{
+			case ChangeKind.MovieSeen when change.Id == MovieId:
+				seenBy = (await UserIds(DBConnect.GetUsersSeen(MovieId))).ToList();
+				break;
+			case ChangeKind.MovieTogether when change.Id == MovieId:
+				together = change.Value is true;
+				break;
+			case ChangeKind.MovieAvailable when change.Id == MovieId:
+				available = change.Value as string;
+				break;
+			case ChangeKind.UserWants when wants.ContainsKey(change.Id):
+				wants[change.Id] = await UserIds(DBConnect.GetUsersWant(change.Id));
+				break;
+			case ChangeKind.UserThinks when thinks.ContainsKey(change.Id):
+				thinks[change.Id] = await UserIds(DBConnect.GetUsersThink(change.Id));
+				break;
+		}
+	}
+
+	Task OnDataChanged(DataChange change)
+	{
+		if (change.Sender == this)
+			return Task.CompletedTask;
+		return InvokeAsync(async () =>
+		{
+			if (!loaded || notFound)
+				return;
+			await ApplyChange(change);
+			StateHasChanged();
+		});
+	}
+
+	Task TogetherChanged(bool value) =>
+		Save(() => DBConnect.SetTogether(MovieId, value), new DataChange(ChangeKind.MovieTogether, MovieId, value, this));
+
+	Task AvailableChanged(string text) =>
+		Save(() => DBConnect.SetAvailable(MovieId, text), new DataChange(ChangeKind.MovieAvailable, MovieId, text, this));
+
+	Task SeenChanged(int userId, bool seen) =>
+		Save(() => DBConnect.SetMovieSeenByUser(MovieId, userId, seen), new DataChange(ChangeKind.MovieSeen, MovieId, null, this));
+
+	Task WantsChanged(int nomId, int userId, bool value) =>
+		Save(() => DBConnect.SetUserWants(nomId, userId, value), new DataChange(ChangeKind.UserWants, nomId, null, this));
+
+	Task ThinksChanged(int nomId, int userId, bool value) =>
+		Save(() => DBConnect.SetUserThinks(nomId, userId, value), new DataChange(ChangeKind.UserThinks, nomId, null, this));
+
+	public void Dispose()
+	{
+		Notifier.Changed -= OnDataChanged;
+	}
+}

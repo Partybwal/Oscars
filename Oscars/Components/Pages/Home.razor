@@ -107,7 +107,7 @@ else
 						bool together = (row["WatchTogether"] as sbyte?) == 1;
 						<tr style="background:@(row["Winner"] as sbyte? == 1 ? "#FE6" : null); color:@(row["Winner"] as sbyte? == 1 ? "#808" : null); font-weight:@(row["Winner"] as sbyte? == 1 ? "bold" : "normal");">
 							<td align="center"><input type="checkbox" @onchange="eventArgs => togetherChanged(movieId, (bool)eventArgs.Value!)" checked="@together" /></td>
-							<td>@row["Title"]</td>
+							<td><a class="movie-link" href="movie/@movieId">@row["Title"]</a></td>
 							<td>@row["Nominee"]</td>
 							<td bgcolor="@availColor"><input style="border:0;background-color:@availColor" type="text" @onchange="eventargs => availableChanged(movieId, eventargs.Value as string ?? string.Empty)" value="@row["URL"]" /></td>
 							@foreach (DataRow u in UsersParticipating.Rows)

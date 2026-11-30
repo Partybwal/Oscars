@@ -289,6 +289,40 @@ namespace Oscars.Data
 				("@id", id), ("@date", date.Date), ("@host", string.IsNullOrWhiteSpace(host) ? null : host.Trim()));
 		}
 
+		// ---------------------------------------------------------------- Movie page
+
+		private async Task<DataTable> QueryAsync(string sql, params (string Name, object? Value)[] parameters)
+		{
+			DataTable dt = new DataTable();
+			using (MySqlConnection conn = new MySqlConnection(MySQLConnectionString))
+			{
+				await conn.OpenAsync();
+				using (MySqlCommand cmd = new MySqlCommand(sql, conn))
+				{
+					foreach (var (name, value) in parameters)
+						cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+					using (var rdr = await cmd.ExecuteReaderAsync())
+						dt.Load(rdr);
+				}
+			}
+			return dt;
+		}
+
+		public Task<DataTable> GetMovie(int movieId)
+		{
+			return QueryAsync("SELECT * FROM Movies WHERE ID=@id", ("@id", movieId));
+		}
+
+		/// <summary>All of a movie's nominations, in every ceremony: latest ceremony first, categories in their usual order.</summary>
+		public Task<DataTable> GetMovieNominations(int movieId)
+		{
+			return QueryAsync(
+				"SELECT Nominations.ID AS NomId, Nominations.CeremonyID, Ceremonies.Date AS CeremonyDate, Categories.Name AS Category, Nominations.Nominee, Nominations.Winner "
+				+ "FROM Nominations INNER JOIN Categories ON Categories.ID = Nominations.CategoryID INNER JOIN Ceremonies ON Ceremonies.ID = Nominations.CeremonyID "
+				+ "WHERE Nominations.MovieID=@id ORDER BY Nominations.CeremonyID DESC, Categories.SortIndex",
+				("@id", movieId));
+		}
+
 		// ---------------------------------------------------------------- Import from Wikipedia
 
 		/// <summary>Reads what ImportPlanner needs to compare a ceremony from Wikipedia with the database.</summary>

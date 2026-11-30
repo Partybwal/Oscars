@@ -89,7 +89,7 @@ else
 						continue;
 					<tr>
 						<td><input type="checkbox" checked="@together" @onchange="eventArgs => togetherChanged(movieId, (bool)eventArgs.Value!)" /></td>
-						<td>@row["Title"]</td>
+						<td><a class="movie-link" href="movie/@movieId">@row["Title"]</a></td>
 						<td>@row["NumNominations"] (@row["Wins"])</td>
 						<td>@{int i=0;
 							@foreach (DataRow nom in MovieWonNoms[movieId].Rows)
