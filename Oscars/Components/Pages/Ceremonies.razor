@@ -76,7 +76,7 @@
 					string? date = row["Date"].ToString();
 
 					<tr class="@(iid == currentCeremonyId ? "table-warning" : null)">
-						<th scope="row"><a href="" @onclick="() => SetCurrentCeremony(iid)" @onclick:preventDefault>@id</a></th>
+						<th scope="row"><a href="" @onclick="() => SetCurrentCeremony(iid)" @onclick:preventDefault>@id</a> <a class="ms-2 small" href="ceremony/@iid">About</a></th>
 						<td>@row["host"]</td>
 						<td>@date</td>
 					</tr>

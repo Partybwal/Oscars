@@ -1,0 +1,455 @@
+﻿@page "/ceremony/{CeremonyId:int}"
+@rendermode InteractiveServer
+
+@using System.Data;
+@using System.Globalization;
+@using Data;
+
+@inject Database DBConnect
+@inject WikipediaImporter Wikipedia
+@inject NavigationManager navigation
+@inject Blazored.SessionStorage.ISessionStorageService sessionStorage
+
+<PageTitle>@CeremonyName</PageTitle>
+
+<div class="container-fluid" style="max-width:1100px">
+
+	@* A plain browser button: back to the page you came from, or the Ceremonies page when opened directly. *@
+	<button type="button" class="btn btn-link px-0 mt-1" onclick="if (history.length > 1) { history.back(); } else { location.href = 'ceremonies'; }">← Back</button>
+
+	@if (errorMessage != null)
+	{
+		<div class="alert alert-danger d-flex justify-content-between align-items-center">
+			<span>@errorMessage</span>
+			<button type="button" class="btn-close" aria-label="Close" @onclick="() => errorMessage = null"></button>
+		</div>
+	}
+
+	@if (!loaded)
+	{
+		<p>Loading…</p>
+	}
+	else if (notFound)
+	{
+		<p>The @CeremonyName isn't in the list of ceremonies.</p>
+	}
+	else
+	{
+		<div class="d-flex align-items-baseline gap-3 flex-wrap mt-2">
+			<h1 class="m-0" style="color:#eee">@CeremonyName</h1>
+			@if (date != null)
+			{
+				<span style="font-size:1.4rem;color:#999">@date.Value.Year</span>
+			}
+		</div>
+
+		<div class="d-flex gap-4 flex-wrap mt-2">
+			@if (date != null)
+			{
+				<span><span style="color:#999">Date</span> @date.Value.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)</span>
+			}
+			@if (!string.IsNullOrWhiteSpace(host))
+			{
+				<span><span style="color:#999">Host</span> @host</span>
+			}
+			@if (info?.Site != null)
+			{
+				<span><span style="color:#999">Venue</span> @info.Site</span>
+			}
+		</div>
+
+		<div class="d-flex gap-2 flex-wrap mt-3">
+			<button type="button" class="btn btn-primary" @onclick="ShowNominations">Show nominations</button>
+			<a class="btn btn-outline-light" href="@WikipediaImporter.PageUrlFor(CeremonyId)" target="_blank" rel="noopener">Wikipedia</a>
+		</div>
+
+		@if (infoLoading)
+		{
+			<p class="mt-3" style="color:#999">Looking up the ceremony on Wikipedia…</p>
+		}
+		else if (info?.Summary != null)
+		{
+			<p class="mt-3 mb-0" style="line-height:1.5">
+				@info.Summary
+				<a href="@info.Url" target="_blank" rel="noopener" style="white-space:nowrap">From Wikipedia</a>
+			</p>
+		}
+		else if (infoMessage != null)
+		{
+			<p class="mt-3" style="color:#999">@infoMessage</p>
+		}
+
+		@* ---------------------------------------------------------------- Key numbers *@
+		@if (films.Count > 0)
+		{
+			<div class="row g-2 mt-3">
+				@NumberBox("Nominated films", films.Count.ToString())
+				@NumberBox("Most nominations", MostText(f => f.Nominations))
+				@if (films.Any(f => f.Wins > 0))
+				{
+					@NumberBox("Most wins", MostText(f => f.Wins))
+				}
+			</div>
+		}
+
+		@* ---------------------------------------------------------------- Winners *@
+		<h2 class="h4 mt-4" style="color:#eee">Winners</h2>
+		@if (winners.Count == 0)
+		{
+			<p style="color:#999">@(films.Count == 0 ? "No nominations saved for this ceremony yet." : "The winners will show here after the ceremony.")</p>
+		}
+		else
+		{
+			<div style="overflow-x:auto">
+				<table class="table-sm table-bordered">
+					<thead>
+						<tr bgcolor="#333">
+							<th>Category</th>
+							<th>Film</th>
+							<th>Nominee</th>
+						</tr>
+					</thead>
+					<tbody>
+						@foreach (WinnerRow w in winners)
+						{
+							<tr>
+								<td>@w.Category</td>
+								<td><a class="movie-link" href="movie/@w.MovieId">@w.Title</a></td>
+								<td>@w.Nominee</td>
+							</tr>
+						}
+					</tbody>
+				</table>
+			</div>
+		}
+
+		@* ---------------------------------------------------------------- Taking part *@
+		<h2 class="h4 mt-4" style="color:#eee">Taking part</h2>
+		<p style="color:#999" class="mb-2">
+			Tick who takes part this year. Unticking someone hides them from this year's pages; their ticks are kept and come back if they're ticked again.
+			Changes are saved straight away.
+		</p>
+
+		@if (previousCeremony != null && !people.Any(p => p.TakingPart))
+		{
+			<button type="button" class="btn btn-outline-light mb-2" disabled="@busy" @onclick="CopyPreviousGroup">
+				Same group as the @(previousCeremony + Oscars.ordinalSuffix(previousCeremony.Value)) Academy Awards
+			</button>
+		}
+
+		<div style="overflow-x:auto">
+			<table class="table-sm table-bordered">
+				<thead>
+					<tr bgcolor="#333">
+						<th class="text-center">Taking part</th>
+						<th>Name</th>
+						<th>Short name</th>
+						<th>Email</th>
+						<th>Seen</th>
+					</tr>
+				</thead>
+				<tbody>
+					@foreach (PersonRow p in people)
+					{
+						PersonRow person = p;
+						<tr style="@(person.TakingPart ? null : "opacity:0.55")">
+							<td class="text-center">
+								<input @key="(person.Id, person.Version, 0)" type="checkbox" aria-label="@person.Name takes part" checked="@person.TakingPart" disabled="@busy"
+									   @onchange="eventArgs => TakingPartChanged(person, (bool)eventArgs.Value!)" />
+							</td>
+							<td>
+								<input @key="(person.Id, person.Version, 1)" type="text" class="form-control form-control-sm" maxlength="255" aria-label="Name"
+									   value="@person.Name" @onchange='eventArgs => FieldChanged(person, "Name", eventArgs.Value as string)' />
+							</td>
+							<td>
+								<input @key="(person.Id, person.Version, 2)" type="text" class="form-control form-control-sm" maxlength="5" style="width:6em" aria-label="Short name"
+									   value="@person.ShortName" @onchange='eventArgs => FieldChanged(person, "ShortName", eventArgs.Value as string)' />
+							</td>
+							<td>
+								<input @key="(person.Id, person.Version, 3)" type="email" class="form-control form-control-sm" maxlength="320" aria-label="Email"
+									   value="@person.Email" @onchange='eventArgs => FieldChanged(person, "Email", eventArgs.Value as string)' />
+							</td>
+							<td style="white-space:nowrap">@(person.TakingPart && films.Count > 0 ? $"{person.Seen} of {films.Count}" : "")</td>
+						</tr>
+						@if (person.Message != null)
+						{
+							<tr>
+								<td colspan="5" style="color:#ffb3b3">@person.Message</td>
+							</tr>
+						}
+						@if (person.TakingPart && string.IsNullOrWhiteSpace(person.ShortName))
+						{
+							<tr>
+								<td colspan="5" style="color:#ffd480">Give @(string.IsNullOrWhiteSpace(person.Name) ? "this person" : person.Name) a short name: it's the column heading on the other pages.</td>
+							</tr>
+						}
+						@if (confirmRemove == person)
+						{
+							<tr>
+								<td colspan="5">
+									<span class="me-2">@person.Name has @confirmGuesses "vill ska vinna"/"tror kommer vinna" ticks this year. They're kept, but hidden while @person.Name isn't taking part.</span>
+									<button type="button" class="btn btn-sm btn-danger me-1" disabled="@busy" @onclick="() => SetTakingPart(person, false)">Remove from this year</button>
+									<button type="button" class="btn btn-sm btn-secondary" @onclick="CancelRemove">Keep</button>
+								</td>
+							</tr>
+						}
+					}
+				</tbody>
+			</table>
+		</div>
+		<button type="button" class="btn btn-outline-light mt-2 mb-5" disabled="@busy" @onclick="AddPerson">Add person</button>
+	}
+</div>
+
+@code {
+
+	[Parameter]
+	public int CeremonyId { get; set; }
+
+	record FilmRow(int MovieId, string Title, int Nominations, int Wins);
+	record WinnerRow(string Category, string? Nominee, int MovieId, string Title);
+
+	class PersonRow
+	{
+		public int Id { get; set; }
+		public string? Name { get; set; }
+		public string? ShortName { get; set; }
+		public string? Email { get; set; }
+		public bool TakingPart { get; set; }
+		public int Seen { get; set; }
+		public string? Message { get; set; }
+		public int Version { get; set; }   // raised to reset the inputs to the saved values
+	}
+
+	bool loaded;
+	bool notFound;
+	bool busy;
+	string? errorMessage;
+
+	DateTime? date;
+	string? host;
+	List<FilmRow> films = new();
+	List<WinnerRow> winners = new();
+	List<PersonRow> people = new();
+	int? previousCeremony;
+	PersonRow? confirmRemove;
+	long confirmGuesses;
+
+	CeremonyInfo? info;
+	bool infoLoading;
+	string? infoMessage;
+
+	string CeremonyName => CeremonyId + Oscars.ordinalSuffix(CeremonyId) + " Academy Awards";
+
+	RenderFragment NumberBox(string label, string value) => __builder =>
+	{
+		<div class="col-12 col-md-4">
+			<div class="p-2 h-100" style="background:#1c1c1c;border:1px solid #2c2c2c;border-radius:8px">
+				<div class="small text-uppercase" style="color:#999">@label</div>
+				<div style="color:#eee;font-size:1.1rem">@value</div>
+			</div>
+		</div>
+	};
+
+	// "Sinners (16)", or "A, B (5)" for a tie.
+	string MostText(Func<FilmRow, int> count)
+	{
+		int most = films.Max(count);
+		return string.Join(", ", films.Where(f => count(f) == most).Select(f => f.Title).OrderBy(t => t)) + $" ({most})";
+	}
+
+	protected override async Task OnAfterRenderAsync(bool firstRender)
+	{
+		if (!firstRender)
+			return;
+		try
+		{
+			await LoadData();
+		}
+		catch (Exception ex)
+		{
+			errorMessage = $"Couldn't load the ceremony: {ex.Message}";
+		}
+		loaded = true;
+		StateHasChanged();
+		if (!notFound)
+			await LoadInfo();
+	}
+
+	async Task LoadData()
+	{
+		DataTable ceremony = await DBConnect.GetCeremony(CeremonyId);
+		if (ceremony.Rows.Count == 0)
+		{
+			notFound = true;
+			return;
+		}
+		object dateValue = ceremony.Rows[0]["Date"];
+		date = dateValue is DateTime d ? d : DateTime.TryParse(dateValue?.ToString(), out DateTime parsed) ? parsed : null;
+		host = ceremony.Rows[0]["Host"] as string;
+
+		films = (await DBConnect.GetCeremonyFilms(CeremonyId)).Rows.Cast<DataRow>()
+			.Select(r => new FilmRow((int)r["MovieID"], r["Title"] as string ?? "", Convert.ToInt32(r["Nominations"]), Convert.ToInt32(r["Wins"])))
+			.ToList();
+		winners = (await DBConnect.GetCeremonyWinners(CeremonyId)).Rows.Cast<DataRow>()
+			.Select(r => new WinnerRow(r["Category"] as string ?? "", r["Nominee"] as string, (int)r["MovieID"], r["Title"] as string ?? ""))
+			.ToList();
+
+		await LoadPeople();
+	}
+
+	async Task LoadPeople()
+	{
+		var participants = (await DBConnect.GetParticipantIds(CeremonyId)).Rows.Cast<DataRow>().Select(r => (int)r["UserID"]).ToHashSet();
+		var seen = (await DBConnect.GetSeenCounts(CeremonyId)).Rows.Cast<DataRow>().ToDictionary(r => (int)r["UserID"], r => Convert.ToInt32(r["Seen"]));
+		people = (await DBConnect.GetAllUsers()).Rows.Cast<DataRow>().Select(r => new PersonRow
+		{
+			Id = (int)r["ID"],
+			Name = r["Name"] as string,
+			ShortName = r["ShortName"] as string,
+			Email = r["Email"] as string,
+			TakingPart = participants.Contains((int)r["ID"]),
+			Seen = seen.TryGetValue((int)r["ID"], out int n) ? n : 0
+		}).ToList();
+		previousCeremony = participants.Count == 0 ? await DBConnect.GetPreviousCeremonyWithParticipants(CeremonyId) : null;
+	}
+
+	async Task LoadInfo()
+	{
+		infoLoading = true;
+		StateHasChanged();
+		try
+		{
+			info = await Wikipedia.FetchCeremonyInfo(CeremonyId);
+		}
+		catch (Exception ex)
+		{
+			infoMessage = $"Couldn't read the ceremony from Wikipedia ({ex.Message}).";
+		}
+		infoLoading = false;
+		StateHasChanged();
+	}
+
+	async Task ShowNominations()
+	{
+		await sessionStorage.SetItemAsync<int>("CurrentCeremonyId", CeremonyId);
+		navigation.NavigateTo("");
+	}
+
+	// ---------------------------------------------------------------- Taking part
+
+	async Task TakingPartChanged(PersonRow person, bool takingPart)
+	{
+		confirmRemove = null;
+		if (!takingPart)
+		{
+			// Someone with guesses this year is only removed after "Remove from this year".
+			long guesses;
+			try
+			{
+				guesses = await DBConnect.CountGuesses(person.Id, CeremonyId);
+			}
+			catch (Exception ex)
+			{
+				errorMessage = $"Couldn't check {person.Name}'s ticks: {ex.Message}";
+				person.Version++;
+				return;
+			}
+			if (guesses > 0)
+			{
+				confirmRemove = person;
+				confirmGuesses = guesses;
+				person.Version++; // the tick box shows them as taking part until "Remove from this year"
+				return;
+			}
+		}
+		await SetTakingPart(person, takingPart);
+	}
+
+	async Task SetTakingPart(PersonRow person, bool takingPart)
+	{
+		busy = true;
+		confirmRemove = null;
+		try
+		{
+			await DBConnect.SetParticipating(person.Id, CeremonyId, takingPart);
+			person.TakingPart = takingPart;
+		}
+		catch (Exception ex)
+		{
+			errorMessage = $"Couldn't save the change: {ex.Message}";
+			person.Version++;
+		}
+		busy = false;
+	}
+
+	void CancelRemove()
+	{
+		if (confirmRemove != null)
+			confirmRemove.Version++;
+		confirmRemove = null;
+	}
+
+	async Task CopyPreviousGroup()
+	{
+		if (previousCeremony == null)
+			return;
+		busy = true;
+		try
+		{
+			await DBConnect.CopyParticipants(previousCeremony.Value, CeremonyId);
+			await LoadPeople();
+		}
+		catch (Exception ex)
+		{
+			errorMessage = $"Couldn't copy the group: {ex.Message}";
+		}
+		busy = false;
+	}
+
+	async Task AddPerson()
+	{
+		busy = true;
+		try
+		{
+			int id = await DBConnect.AddUser("New person");
+			await DBConnect.SetParticipating(id, CeremonyId, true);
+			people.Add(new PersonRow { Id = id, Name = "New person", TakingPart = true });
+		}
+		catch (Exception ex)
+		{
+			errorMessage = $"Couldn't add a person: {ex.Message}";
+		}
+		busy = false;
+	}
+
+	async Task FieldChanged(PersonRow person, string field, string? value)
+	{
+		person.Message = null;
+		value = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+		if (field == "ShortName" && value != null && people.Any(p => p != person && string.Equals(p.ShortName?.Trim(), value, StringComparison.OrdinalIgnoreCase)))
+		{
+			PersonRow other = people.First(p => p != person && string.Equals(p.ShortName?.Trim(), value, StringComparison.OrdinalIgnoreCase));
+			person.Message = $"\"{value}\" is already {other.Name}'s short name. Short names must be different, as they're the column headings.";
+			person.Version++; // show the saved short name again
+			return;
+		}
+
+		try
+		{
+			await DBConnect.UpdateUser(person.Id, field, value);
+			switch (field)
+			{
+				case "Name": person.Name = value; break;
+				case "ShortName": person.ShortName = value; break;
+				case "Email": person.Email = value; break;
+			}
+		}
+		catch (Exception ex)
+		{
+			person.Message = $"Couldn't save: {ex.Message}";
+			person.Version++;
+		}
+	}
+}

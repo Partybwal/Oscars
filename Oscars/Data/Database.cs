@@ -323,6 +323,114 @@ namespace Oscars.Data
 				("@id", movieId));
 		}
 
+		// ---------------------------------------------------------------- Ceremony page
+
+		public Task<DataTable> GetCeremony(int ceremonyId)
+		{
+			return QueryAsync("SELECT * FROM Ceremonies WHERE ID=@id", ("@id", ceremonyId));
+		}
+
+		/// <summary>The winners of a ceremony, in the usual category order (several rows for a tie).</summary>
+		public Task<DataTable> GetCeremonyWinners(int ceremonyId)
+		{
+			return QueryAsync(
+				"SELECT Categories.Name AS Category, Nominations.Nominee, Movies.ID AS MovieID, Movies.Title "
+				+ "FROM Nominations INNER JOIN Categories ON Categories.ID = Nominations.CategoryID INNER JOIN Movies ON Movies.ID = Nominations.MovieID "
+				+ "WHERE Nominations.CeremonyID=@id AND Nominations.Winner=1 ORDER BY Categories.SortIndex, Movies.Title",
+				("@id", ceremonyId));
+		}
+
+		/// <summary>Each film nominated at a ceremony, with its number of nominations and wins.</summary>
+		public Task<DataTable> GetCeremonyFilms(int ceremonyId)
+		{
+			return QueryAsync(
+				"SELECT Movies.ID AS MovieID, Movies.Title, COUNT(*) AS Nominations, COALESCE(SUM(Nominations.Winner), 0) AS Wins "
+				+ "FROM Nominations INNER JOIN Movies ON Movies.ID = Nominations.MovieID "
+				+ "WHERE Nominations.CeremonyID=@id GROUP BY Movies.ID, Movies.Title",
+				("@id", ceremonyId));
+		}
+
+		public Task<DataTable> GetAllUsers()
+		{
+			return QueryAsync("SELECT ID, Name, ShortName, Email FROM Users ORDER BY Name, ID");
+		}
+
+		public Task<DataTable> GetParticipantIds(int ceremonyId)
+		{
+			return QueryAsync("SELECT UserID FROM UserParticipatingThisYear WHERE CeremonyID=@id", ("@id", ceremonyId));
+		}
+
+		/// <summary>How many of a ceremony's nominated films each user has seen.</summary>
+		public Task<DataTable> GetSeenCounts(int ceremonyId)
+		{
+			return QueryAsync(
+				"SELECT MovieSeen.UserID, COUNT(DISTINCT MovieSeen.MovieID) AS Seen FROM MovieSeen "
+				+ "WHERE MovieSeen.MovieID IN (SELECT MovieID FROM Nominations WHERE CeremonyID=@id) GROUP BY MovieSeen.UserID",
+				("@id", ceremonyId));
+		}
+
+		/// <summary>How many "wants to win" and "thinks will win" ticks a user has at a ceremony.</summary>
+		public async Task<long> CountGuesses(int userId, int ceremonyId)
+		{
+			DataTable dt = await QueryAsync(
+				"SELECT (SELECT COUNT(*) FROM UserWantsToWin w INNER JOIN Nominations n ON n.ID = w.NominationID WHERE w.UserID=@user AND n.CeremonyID=@ceremony) "
+				+ "+ (SELECT COUNT(*) FROM UserThinksWillWin t INNER JOIN Nominations n ON n.ID = t.NominationID WHERE t.UserID=@user AND n.CeremonyID=@ceremony) AS Guesses",
+				("@user", userId), ("@ceremony", ceremonyId));
+			return Convert.ToInt64(dt.Rows[0]["Guesses"]);
+		}
+
+		public Task SetParticipating(int userId, int ceremonyId, bool participating)
+		{
+			string sql = participating
+				? "INSERT IGNORE INTO UserParticipatingThisYear (UserID, CeremonyID) VALUES (@user, @ceremony)"
+				: "DELETE FROM UserParticipatingThisYear WHERE UserID=@user AND CeremonyID=@ceremony";
+			return ExecuteAsync(sql, ("@user", userId), ("@ceremony", ceremonyId));
+		}
+
+		/// <summary>The latest ceremony before this one that has anyone taking part, or null.</summary>
+		public async Task<int?> GetPreviousCeremonyWithParticipants(int ceremonyId)
+		{
+			DataTable dt = await QueryAsync("SELECT MAX(CeremonyID) AS Previous FROM UserParticipatingThisYear WHERE CeremonyID < @id", ("@id", ceremonyId));
+			return dt.Rows.Count > 0 && dt.Rows[0]["Previous"] != DBNull.Value ? Convert.ToInt32(dt.Rows[0]["Previous"]) : null;
+		}
+
+		/// <summary>Everyone who took part in one ceremony takes part in another too.</summary>
+		public Task CopyParticipants(int fromCeremonyId, int toCeremonyId)
+		{
+			return ExecuteAsync(
+				"INSERT IGNORE INTO UserParticipatingThisYear (UserID, CeremonyID) SELECT UserID, @to FROM UserParticipatingThisYear WHERE CeremonyID=@from",
+				("@to", toCeremonyId), ("@from", fromCeremonyId));
+		}
+
+		/// <summary>Adds a person and returns their ID.</summary>
+		public async Task<int> AddUser(string name)
+		{
+			using (MySqlConnection conn = new MySqlConnection(MySQLConnectionString))
+			{
+				await conn.OpenAsync();
+				using (MySqlCommand cmd = new MySqlCommand("INSERT INTO Users (Name) VALUES (@name)", conn))
+				{
+					cmd.Parameters.AddWithValue("@name", name);
+					await cmd.ExecuteNonQueryAsync();
+					return (int)cmd.LastInsertedId;
+				}
+			}
+		}
+
+		/// <summary>Saves one of a user's fields: Name, ShortName or Email. Empty text is saved as NULL.</summary>
+		public Task UpdateUser(int userId, string field, string? value)
+		{
+			string column = field switch
+			{
+				"Name" => "Name",
+				"ShortName" => "ShortName",
+				"Email" => "Email",
+				_ => throw new ArgumentException($"Unknown user field {field}")
+			};
+			value = string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+			return ExecuteAsync($"UPDATE Users SET {column}=@value WHERE ID=@id", ("@value", value), ("@id", userId));
+		}
+
 		// ---------------------------------------------------------------- Import from Wikipedia
 
 		/// <summary>Reads what ImportPlanner needs to compare a ceremony from Wikipedia with the database.</summary>

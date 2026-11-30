@@ -13,8 +13,18 @@ namespace Oscars.Data
 		public string PageTitle { get; set; } = "";
 		public DateTime? Date { get; set; }
 		public string? Host { get; set; }
+		/// <summary>Where the ceremony was held, e.g. "Dolby Theatre, Hollywood, Los Angeles, California, U.S."</summary>
+		public string? Site { get; set; }
 		public List<ScrapedCategory> Categories { get; } = new();
 		public List<string> Warnings { get; } = new();
+	}
+
+	/// <summary>What the ceremony page shows from Wikipedia.</summary>
+	public class CeremonyInfo
+	{
+		public string Url { get; set; } = "";
+		public string? Site { get; set; }
+		public string? Summary { get; set; }
 	}
 
 	public class ScrapedCategory
@@ -68,12 +78,10 @@ namespace Oscars.Data
 			return "https://en.wikipedia.org/wiki/" + Uri.EscapeDataString(PageTitleFor(ceremonyNumber).Replace(' ', '_'));
 		}
 
-		public async Task<ScrapedCeremony> FetchCeremony(int ceremonyNumber, CancellationToken cancel = default)
+		async Task<string> FetchWikitext(string title, CancellationToken cancel)
 		{
-			string title = PageTitleFor(ceremonyNumber);
 			string url = "https://en.wikipedia.org/w/api.php?action=parse&prop=wikitext&format=json&formatversion=2&redirects=1&page="
 				+ Uri.EscapeDataString(title);
-
 			using JsonDocument doc = JsonDocument.Parse(await http.GetStringAsync(url, cancel));
 			if (doc.RootElement.TryGetProperty("error", out JsonElement error))
 			{
@@ -82,7 +90,42 @@ namespace Oscars.Data
 					throw new InvalidOperationException($"Wikipedia has no page called \"{title}\" (yet).");
 				throw new InvalidOperationException($"Wikipedia answered: {error.GetProperty("info").GetString()}");
 			}
-			string wikitext = doc.RootElement.GetProperty("parse").GetProperty("wikitext").GetString() ?? "";
+			return doc.RootElement.GetProperty("parse").GetProperty("wikitext").GetString() ?? "";
+		}
+
+		private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, (DateTime Fetched, CeremonyInfo Info)> infoCache = new();
+
+		/// <summary>
+		/// The venue and the first paragraph of a ceremony's Wikipedia article, for the ceremony page.
+		/// Kept in memory for a day. Throws if Wikipedia can't be reached or has no page for it.
+		/// </summary>
+		public async Task<CeremonyInfo> FetchCeremonyInfo(int ceremonyNumber, CancellationToken cancel = default)
+		{
+			if (infoCache.TryGetValue(ceremonyNumber, out var cached) && DateTime.UtcNow - cached.Fetched < TimeSpan.FromDays(1))
+				return cached.Info;
+
+			string title = PageTitleFor(ceremonyNumber);
+			var info = new CeremonyInfo { Url = PageUrlFor(ceremonyNumber) };
+			info.Site = Parse(await FetchWikitext(title, cancel), ceremonyNumber).Site;
+			try
+			{
+				string url = "https://en.wikipedia.org/api/rest_v1/page/summary/" + Uri.EscapeDataString(title.Replace(' ', '_'));
+				using JsonDocument doc = JsonDocument.Parse(await http.GetStringAsync(url, cancel));
+				if (doc.RootElement.TryGetProperty("extract", out JsonElement extract))
+					info.Summary = extract.GetString();
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException)
+			{
+				// The venue and link are still worth showing without the summary.
+			}
+			infoCache[ceremonyNumber] = (DateTime.UtcNow, info);
+			return info;
+		}
+
+		public async Task<ScrapedCeremony> FetchCeremony(int ceremonyNumber, CancellationToken cancel = default)
+		{
+			string title = PageTitleFor(ceremonyNumber);
+			string wikitext = await FetchWikitext(title, cancel);
 
 			ScrapedCeremony ceremony = Parse(wikitext, ceremonyNumber);
 			ceremony.PageTitle = title;
@@ -210,6 +253,13 @@ namespace Oscars.Data
 				ceremony.Date = ParseDate(date);
 			if (ceremony.Date == null)
 				ceremony.Warnings.Add("Couldn't read the ceremony date from the page.");
+
+			if (values.TryGetValue("site", out string? site))
+			{
+				string cleaned = Regex.Replace(CleanWikiText(site), @",(\s*,)+", ",").Trim(' ', ',');
+				if (cleaned.Length > 0)
+					ceremony.Site = Truncate(cleaned, 255);
+			}
 
 			if (values.TryGetValue("host", out string? host))
 			{
