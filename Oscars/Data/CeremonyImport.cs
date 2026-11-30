@@ -57,6 +57,7 @@ namespace Oscars.Data
 		public NominationAction Action { get; set; }
 		public int? ExistingId { get; set; }
 		public string? ExistingNominee { get; set; }   // shown when it differs from Wikipedia's text
+		public bool FillNominee { get; set; }          // the saved nominee is empty: fill it in from Wikipedia
 	}
 
 	public class ImportPlan
@@ -79,7 +80,8 @@ namespace Oscars.Data
 		public int ImdbIdsAdded => Movies.Count(m => m.AddImdbId);
 		public int NominationsToAdd => AllNominations.Count(n => n.Action == NominationAction.Add);
 		public int WinnersToUpdate => AllNominations.Count(n => n.Action == NominationAction.UpdateWinner);
-		public bool HasChanges => !CeremonyExists || CeremonyChanged || NewCategoryCount + NewMovieCount + ImdbIdsAdded + NominationsToAdd + WinnersToUpdate > 0;
+		public int NomineesToFill => AllNominations.Count(n => n.FillNominee);
+		public bool HasChanges => !CeremonyExists || CeremonyChanged || NewCategoryCount + NewMovieCount + ImdbIdsAdded + NominationsToAdd + WinnersToUpdate + NomineesToFill > 0;
 		public bool CeremonyChanged => CeremonyExists && (Date?.Date != ExistingDate?.Date || (Host ?? "") != (ExistingHost ?? ""));
 	}
 
@@ -176,7 +178,10 @@ namespace Oscars.Data
 						{
 							unmatchedExisting.Remove(match);
 							nomination.ExistingId = match.Id;
-							nomination.ExistingNominee = SameText(match.Nominee ?? "", sn.Nominee ?? "") ? null : match.Nominee;
+							// Saved nominee text is never changed, except that an empty one is filled in.
+							bool savedEmpty = string.IsNullOrWhiteSpace(match.Nominee);
+							nomination.FillNominee = savedEmpty && !string.IsNullOrWhiteSpace(sn.Nominee);
+							nomination.ExistingNominee = savedEmpty || SameText(match.Nominee!, sn.Nominee ?? "") ? null : match.Nominee;
 							// Only touch winners once Wikipedia has winners for the category,
 							// so importing before ceremony night doesn't clear anything.
 							bool winner = sc.HasWinner ? sn.Winner : match.Winner;

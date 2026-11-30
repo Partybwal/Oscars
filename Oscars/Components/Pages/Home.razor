@@ -72,7 +72,8 @@ else
 					<tr bgcolor="#333">
 						<th width="30">Together</th>
 						<th width="*">Title</th>
-						<th width="*">Nominee</th>
+						@* What the nominee is in this category ("Producers", "Actress"...), from Categories.NomineeLabel. *@
+						<th width="*">@(string.IsNullOrWhiteSpace(catRow["NomineeLabel"] as string) ? "Nominee" : catRow["NomineeLabel"])</th>
 						<th width="*">Available</th>
 						@foreach (DataRow u in UsersParticipating.Rows)
 						{

@@ -35,6 +35,8 @@ namespace Oscars.Data
 		/// <summary>Filled in afterwards from Wikidata, when the film has a Wikipedia article.</summary>
 		public string? ImdbId { get; set; }
 		public string? Nominee { get; set; }
+		/// <summary>The text in brackets right after the film, e.g. "Norway" in "''Sentimental Value'' (Norway)".</summary>
+		public string? Country { get; set; }
 		public bool Winner { get; set; }
 	}
 
@@ -93,6 +95,7 @@ namespace Oscars.Data
 			{
 				ceremony.Warnings.Add($"Couldn't check where the category headings link to ({ex.Message}). Categories are matched on their names only.");
 			}
+			UseCountryForInternationalFeature(ceremony);
 
 			try
 			{
@@ -270,6 +273,10 @@ namespace Oscars.Data
 				// "''Film'' – people" (most categories)
 				Match dash = DashRegex.Match(after);
 				nomination.Nominee = dash.Success ? CleanPeople(after.Substring(dash.Index + dash.Length)) : null;
+				// "''Film'' (Norway) in Norwegian – directed by ..." (international feature)
+				Match country = Regex.Match(CleanWikiText(after), @"^\(([^()]+)\)");
+				if (country.Success)
+					nomination.Country = country.Groups[1].Value.Trim();
 			}
 			else
 			{
@@ -294,6 +301,24 @@ namespace Oscars.Data
 			else
 				nomination.Nominee = Truncate(nomination.Nominee, 255);
 			return nomination;
+		}
+
+		/// <summary>
+		/// For International Feature Film (called Foreign Language Film until 2019) the nominee is the country,
+		/// like in the hand-entered data, rather than the director. Run after the category links are resolved.
+		/// </summary>
+		public static void UseCountryForInternationalFeature(ScrapedCeremony ceremony)
+		{
+			foreach (ScrapedCategory category in ceremony.Categories)
+			{
+				bool international = string.Equals(category.Article, "Academy Award for Best International Feature Film", StringComparison.OrdinalIgnoreCase)
+					|| Regex.IsMatch(category.Name, @"International Feature|Foreign Language", RegexOptions.IgnoreCase);
+				if (!international)
+					continue;
+				foreach (ScrapedNomination nomination in category.Nominations)
+					if (!string.IsNullOrWhiteSpace(nomination.Country))
+						nomination.Nominee = nomination.Country;
+			}
 		}
 
 		/// <summary>

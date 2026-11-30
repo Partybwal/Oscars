@@ -92,7 +92,7 @@ namespace Oscars.Data
 				conn.Open();
 				// The MySqlCommand class represents a SQL statement to execute against a MySQL database
 				// Read rows - Limit for testing purpose to 15 records
-				MySqlCommand selectCommand = new MySqlCommand($"SELECT Categories.ID, Categories.Name FROM Nominations INNER JOIN Ceremonies ON Ceremonies.ID=CeremonyID AND CeremonyID={ceremonyId} INNER JOIN Categories ON CategoryID=Categories.ID GROUP BY CategoryID ORDER BY SortIndex", conn);
+				MySqlCommand selectCommand = new MySqlCommand($"SELECT Categories.ID, Categories.Name, Categories.NomineeLabel FROM Nominations INNER JOIN Ceremonies ON Ceremonies.ID=CeremonyID AND CeremonyID={ceremonyId} INNER JOIN Categories ON CategoryID=Categories.ID GROUP BY CategoryID ORDER BY SortIndex", conn);
 				// execute the reader To query the database. Results are usually returned in a MySqlDataReader object, created by ExecuteReader.
 				using (var rdr = await selectCommand.ExecuteReaderAsync())
 				{
@@ -436,6 +436,10 @@ namespace Oscars.Data
 							else if (nomination.Action == NominationAction.UpdateWinner)
 								await Run("UPDATE Nominations SET Winner=@winner WHERE ID=@id",
 									("@winner", winner), ("@id", nomination.ExistingId!.Value));
+							// Only an empty saved nominee is filled in; text someone typed is left alone.
+							if (nomination.FillNominee && nomination.ExistingId != null)
+								await Run("UPDATE Nominations SET Nominee=@nominee WHERE ID=@id AND (Nominee IS NULL OR TRIM(Nominee) = '')",
+									("@nominee", nomination.Nominee), ("@id", nomination.ExistingId.Value));
 						}
 
 					await transaction.CommitAsync();

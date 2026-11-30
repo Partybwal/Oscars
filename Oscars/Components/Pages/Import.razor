@@ -89,6 +89,7 @@
 			}
 			<span class="badge bg-success me-1">@plan.NominationsToAdd nominations to add</span>
 			<span class="badge bg-warning text-dark me-1">@plan.WinnersToUpdate winners to update</span>
+			<span class="badge bg-info text-dark me-1">@plan.NomineesToFill empty nominees to fill in</span>
 			<span class="badge bg-secondary me-1">@plan.NewMovieCount new movies</span>
 			<span class="badge bg-secondary me-1">@plan.NewCategoryCount new categories</span>
 			<span class="badge bg-secondary me-1">@plan.ImdbIdsAdded IMDb IDs added</span>
@@ -137,7 +138,7 @@
 					</tr>
 					@foreach (PlannedNomination nomination in category.Nominations)
 					{
-						<tr class="@(nomination.Action == NominationAction.Unchanged ? "text-muted" : null)">
+						<tr class="@(nomination.Action == NominationAction.Unchanged && !nomination.FillNominee ? "text-muted" : null)">
 							<td>
 								@nomination.Movie.Title
 								@if (nomination.Movie.ExistingId == null)
@@ -167,8 +168,15 @@
 										<span class="badge bg-warning text-dark">@(nomination.Winner ? "set as winner" : "no longer winner")</span>
 										break;
 									default:
-										<span class="small">already saved</span>
+										@if (!nomination.FillNominee)
+										{
+											<span class="small">already saved</span>
+										}
 										break;
+								}
+								@if (nomination.FillNominee)
+								{
+									<span class="badge bg-info text-dark ms-1">fill in nominee</span>
 								}
 							</td>
 						</tr>
@@ -298,7 +306,7 @@
 		}
 
 		successMessage = $"Imported the {IDToString(imported.CeremonyId)}: {imported.NominationsToAdd} nominations added, "
-			+ $"{imported.WinnersToUpdate} winners updated, {imported.NewMovieCount} new movies, {imported.NewCategoryCount} new categories.";
+			+ $"{imported.WinnersToUpdate} winners updated, {imported.NomineesToFill} empty nominees filled in, {imported.NewMovieCount} new movies, {imported.NewCategoryCount} new categories.";
 		// A newly added ceremony becomes the selected one, like with "Add new..." on the Ceremonies page.
 		if (!imported.CeremonyExists)
 		{
