@@ -22,6 +22,13 @@ builder.Services.AddHttpClient<WikipediaImporter>(client =>
   client.DefaultRequestHeaders.UserAgent.ParseAdd("OscarsWatchList/1.0 (+https://github.com/Partybwal/Oscars)");
   client.Timeout = TimeSpan.FromSeconds(30);
 });
+// Our Plex server's movie library, for the Plex buttons. Needs the settings Plex:Url and Plex:Token
+// (user secrets locally; environment variables Plex__Url and Plex__Token in Docker). Without them
+// there are no Plex buttons.
+builder.Services.AddHttpClient<PlexService>(client =>
+{
+  client.Timeout = TimeSpan.FromSeconds(30);
+});
 // Facts about a movie (runtime, director...) from Wikidata, for the movie page.
 builder.Services.AddHttpClient<MovieInfoService>(client =>
 {

@@ -12,6 +12,7 @@
 
 @inject Blazored.SessionStorage.ISessionStorageService sessionStorage
 @inject ChangeNotifier Notifier
+@inject PlexService Plex
 @implements IDisposable
 <PageTitle>Num nominations</PageTitle>
 
@@ -76,7 +77,8 @@ else
 					@foreach (DataRow row in MovieNoms.Rows)
 					{
 					bool together = (row["WatchTogether"] as sbyte?) == 1;
-					string availColor = ((string.IsNullOrWhiteSpace(row["URL"] as string) || (row["URL"] as string)?.ToLower() == "no") ? "#F00" : "#0F0");
+					string? plexUrl = plex.LinkFor(row["ImdbId"] as string, row["Title"] as string);
+					string availColor = ((plexUrl == null && (string.IsNullOrWhiteSpace(row["URL"] as string) || (row["URL"] as string)?.ToLower() == "no")) ? "#F00" : "#0F0");
 					int movieId = (int)row["MovieId"];
 					bool skip = false;
 					foreach (int user in UsersSeenPerMovie[movieId])
@@ -119,7 +121,7 @@ else
 								<td align="center"><input type="checkbox" checked="@(seen)" @onchange="eventArgs => seenChanged(movieId, uid, (bool)eventArgs.Value!)" /></td>
 							}
 						}
-						<td bgcolor="@availColor"><input style="border:0;background-color:@availColor" type="text" @onchange="eventargs => availableChanged(movieId, eventargs.Value as string ?? string.Empty)" value="@row["URL"]" /></td>
+						<td bgcolor="@availColor" style="white-space:nowrap"><input style="border:0;background-color:@availColor" type="text" @onchange="eventargs => availableChanged(movieId, eventargs.Value as string ?? string.Empty)" value="@row["URL"]" />@if (plexUrl != null) { <a class="plex-link" href="@plexUrl" target="_blank" rel="noopener" title="Open in Plex"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M2 1v8l7-4z" fill="currentColor"></path></svg> Plex</a> }</td>
 					</tr>
 					}
 
@@ -140,6 +142,7 @@ else
 	int currentCeremonyId = -1;
 	string ceremonyYear = "";
 	string? errorMessage;
+	PlexLibrary plex = PlexLibrary.Empty;
 
 	// Session storage needs JS interop, which isn't available during prerendering,
 	// so the selected ceremony is read and the data loaded after the first render.
@@ -167,6 +170,10 @@ else
 
 		await LoadData(ceremonyId, storedWatching);
 		await sessionStorage.SetItemAsync<Dictionary<int, bool>>("UsersWatching", usersWatching);
+		StateHasChanged();
+
+		// The Plex buttons appear when the Plex library has been read (a few minutes' old copy is reused).
+		plex = await Plex.GetLibrary();
 		StateHasChanged();
 	}
 

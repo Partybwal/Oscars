@@ -6,6 +6,7 @@
 
 @inject Database DBConnect
 @inject MovieInfoService MovieInfo
+@inject PlexService Plex
 @inject ChangeNotifier Notifier
 @implements IDisposable
 
@@ -104,6 +105,10 @@
 				@if (AvailableLink != null)
 				{
 					<a class="btn btn-outline-light" href="@AvailableLink" target="_blank" rel="noopener">Open link</a>
+				}
+				@if (plexUrl != null)
+				{
+					<a class="btn fw-bold" style="background:#e5a00d;color:#111" href="@plexUrl" target="_blank" rel="noopener"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M2 1v8l7-4z" fill="currentColor"></path></svg> Play on our Plex</a>
 				}
 				<div class="form-check mb-2">
 					<input id="together" class="form-check-input" type="checkbox" checked="@together" @onchange="eventArgs => TogetherChanged((bool)eventArgs.Value!)" />
@@ -224,9 +229,11 @@
 	MovieFacts? facts;
 	bool factsLoading;
 	string? factsMessage;
+	string? plexUrl;
 
 	// Same colours as the Available column on the other pages.
-	string AvailableColor => string.IsNullOrWhiteSpace(available) || available.Trim().ToLower() == "no" ? "#F00" : "#0F0";
+	// A movie on our Plex server counts as available, whatever the text says.
+	string AvailableColor => plexUrl == null && (string.IsNullOrWhiteSpace(available) || available.Trim().ToLower() == "no") ? "#F00" : "#0F0";
 
 	// A web address in the free-text Available field gets an "Open link" button.
 	string? AvailableLink => Uri.TryCreate(available?.Trim(), UriKind.Absolute, out Uri? uri) && (uri.Scheme == "http" || uri.Scheme == "https") ? uri.ToString() : null;
@@ -261,7 +268,17 @@
 		}
 		loaded = true;
 		StateHasChanged();
+		await LoadPlexLink();
 		await LoadFacts();
+	}
+
+	async Task LoadPlexLink()
+	{
+		if (notFound)
+			return;
+		plexUrl = (await Plex.GetLibrary()).LinkFor(imdbId, title);
+		if (plexUrl != null)
+			StateHasChanged();
 	}
 
 	async Task LoadData()

@@ -58,6 +58,25 @@ a.movie-link {
         text-decoration-color: currentColor;
     }
 
+/* The small Plex button next to the Available field in the tables. */
+a.plex-link {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: #e5a00d;
+    color: #111;
+    font-size: 0.85em;
+    font-weight: bold;
+    text-decoration: none;
+    vertical-align: middle;
+}
+
+    a.plex-link:hover {
+        background: #f3b52a;
+        color: #111;
+    }
+
 .darker-border-checkbox.form-check-input {
     border-color: #929292;
 }
