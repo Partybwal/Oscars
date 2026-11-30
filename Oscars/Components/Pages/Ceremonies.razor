@@ -15,6 +15,47 @@
 
 <div class="container-fluid">
 
+	@if (errorMessage != null)
+	{
+		<div class="alert alert-danger mt-2 d-flex justify-content-between align-items-center">
+			<span>@errorMessage</span>
+			<button type="button" class="btn-close" aria-label="Close" @onclick="() => errorMessage = null"></button>
+		</div>
+	}
+
+	@if (!showAddForm)
+	{
+		<button type="button" class="btn btn-primary my-2" @onclick="OpenAddForm">Add new…</button>
+		<a class="btn btn-outline-secondary my-2 ms-2" href="import">Import from Wikipedia…</a>
+	}
+	else
+	{
+		<div class="card my-2" style="max-width:420px">
+			<div class="card-body">
+				<h5 class="card-title">Add @IDToString(newId) – @newDate.Year</h5>
+				<div class="mb-2">
+					<label class="form-label" for="newCeremonyId">Ceremony number</label>
+					<input id="newCeremonyId" type="number" min="1" class="form-control" style="max-width:120px"
+						   @bind="newId" @bind:event="oninput" @bind:after="NewIdChanged" />
+					@if (NewIdExists)
+					{
+						<div class="form-text text-danger">The @IDToString(newId) is already in the list.</div>
+					}
+				</div>
+				<div class="mb-2">
+					<label class="form-label" for="newCeremonyDate">Date</label>
+					<input id="newCeremonyDate" type="date" class="form-control" @bind="newDate" />
+				</div>
+				<div class="mb-3">
+					<label class="form-label" for="newCeremonyHost">Host (optional)</label>
+					<input id="newCeremonyHost" type="text" class="form-control" maxlength="255" @bind="newHost" />
+				</div>
+				<button type="button" class="btn btn-primary" disabled="@(saving || newId < 1 || NewIdExists)" @onclick="SaveNewCeremony">Save</button>
+				<button type="button" class="btn btn-secondary ms-2" disabled="@saving" @onclick="() => showAddForm = false">Cancel</button>
+			</div>
+		</div>
+	}
+
 	<div class="d-flex flex-row">
 
 		<table class="table table-striped table-light">
@@ -51,6 +92,17 @@
 
 	DataTable CeremoniesTable = new DataTable();
 	int currentCeremonyId = -1;
+	string? errorMessage;
+
+	// "Add new..." form
+	bool showAddForm;
+	bool saving;
+	int newId;
+	int previousNewId;
+	DateTime newDate;
+	string? newHost;
+
+	bool NewIdExists => CeremoniesTable.Select($"ID = {newId}").Length > 0;
 
 	protected override async Task OnInitializedAsync()
 	{
@@ -76,5 +128,86 @@
 	{
 		await sessionStorage.SetItemAsync<int>("CurrentCeremonyId", id);
 		navigation.NavigateTo("");
+	}
+
+	// Suggests the next ceremony: the latest number + 1, one year after the latest date.
+	// (The table is sorted with the latest ceremony first.)
+	protected void OpenAddForm()
+	{
+		errorMessage = null;
+		newHost = null;
+		if (CeremoniesTable.Rows.Count > 0)
+		{
+			DataRow latest = CeremoniesTable.Rows[0];
+			newId = (int)latest["ID"] + 1;
+			DateTime? latestDate = ToDateTime(latest["Date"]);
+			newDate = latestDate.HasValue ? latestDate.Value.AddYears(1) : DateTime.Today;
+		}
+		else
+		{
+			newId = 1;
+			newDate = DateTime.Today;
+		}
+		previousNewId = newId;
+		showAddForm = true;
+	}
+
+	// The ceremonies are (nearly) yearly, so moving the number moves the suggested date by as many years.
+	// Any day/month the user picked is kept. The date can still be corrected by hand afterwards.
+	protected void NewIdChanged()
+	{
+		int years = newId - previousNewId;
+		if (years != 0)
+		{
+			try
+			{
+				newDate = newDate.AddYears(years);
+			}
+			catch (ArgumentOutOfRangeException)
+			{
+				// A silly number like 99999 gives a year outside what DateTime supports; leave the date alone.
+			}
+		}
+		previousNewId = newId;
+	}
+
+	protected async Task SaveNewCeremony()
+	{
+		saving = true;
+		errorMessage = null;
+		try
+		{
+			await DBConnect.AddCeremony(newId, newDate, newHost);
+		}
+		catch (Exception ex)
+		{
+			errorMessage = $"Couldn't add the {IDToString(newId)}: {ex.Message}";
+			saving = false;
+			return;
+		}
+
+		// Make the new ceremony the selected one, and show it in the list.
+		await sessionStorage.SetItemAsync<int>("CurrentCeremonyId", newId);
+		currentCeremonyId = newId;
+		showAddForm = false;
+		saving = false;
+		try
+		{
+			CeremoniesTable = await DBConnect.GetCeremonies();
+		}
+		catch (Exception ex)
+		{
+			errorMessage = $"The ceremony was added, but the list couldn't be reloaded: {ex.Message}. Reload the page.";
+		}
+	}
+
+	static DateTime? ToDateTime(object? date)
+	{
+		return date switch
+		{
+			DateTime d => d,
+			MySql.Data.Types.MySqlDateTime m when m.IsValidDateTime => m.GetDateTime(),
+			_ => DateTime.TryParse(date?.ToString(), out var parsed) ? (DateTime?)parsed : null
+		};
 	}
 }

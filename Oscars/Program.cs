@@ -15,6 +15,14 @@ builder.Services.AddScoped<Database>();
 builder.Services.AddSingleton<ChangeNotifier>();
 builder.Services.AddBlazoredSessionStorage();
 
+// Reads ceremonies from Wikipedia (admin import page). Wikimedia asks API users to send a
+// User-Agent that says who they are.
+builder.Services.AddHttpClient<WikipediaImporter>(client =>
+{
+  client.DefaultRequestHeaders.UserAgent.ParseAdd("OscarsWatchList/1.0 (+https://github.com/Partybwal/Oscars)");
+  client.Timeout = TimeSpan.FromSeconds(30);
+});
+
 // The whole site is behind one shared password (configuration key "SitePassword").
 // After logging in, the browser keeps a login cookie for a year, renewed on each visit,
 // so everyone only has to enter the password once per browser.

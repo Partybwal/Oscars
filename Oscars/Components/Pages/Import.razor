@@ -1,0 +1,319 @@
+﻿@page "/import"
+@rendermode InteractiveServer
+
+@using System.Data;
+@using Data;
+
+@inject Database DBConnect
+@inject WikipediaImporter Wikipedia
+@inject Blazored.SessionStorage.ISessionStorageService sessionStorage
+
+<PageTitle>Import from Wikipedia</PageTitle>
+
+<div class="container-fluid" style="max-width:1100px">
+
+	<h2 class="mt-2">Import from Wikipedia</h2>
+	<p class="text-muted">
+		Reads a ceremony's nominations from its page on English Wikipedia and shows what would change. Nothing is saved until you click Import.
+		Importing a ceremony that's already in the list adds any missing nominations and updates the winners; nothing is deleted.
+	</p>
+
+	@if (errorMessage != null)
+	{
+		<div class="alert alert-danger d-flex justify-content-between align-items-center">
+			<span>@errorMessage</span>
+			<button type="button" class="btn-close" aria-label="Close" @onclick="() => errorMessage = null"></button>
+		</div>
+	}
+	@if (successMessage != null)
+	{
+		<div class="alert alert-success d-flex justify-content-between align-items-center">
+			<span>@successMessage</span>
+			<button type="button" class="btn-close" aria-label="Close" @onclick="() => successMessage = null"></button>
+		</div>
+	}
+
+	<div class="card mb-3" style="max-width:520px">
+		<div class="card-body">
+			<h5 class="card-title">@IDToString(ceremonyNumber)@YearText</h5>
+			<label class="form-label" for="importCeremonyId">Ceremony number</label>
+			<div class="d-flex align-items-center gap-2">
+				<input id="importCeremonyId" type="number" min="1" class="form-control" style="max-width:120px"
+					   @bind="ceremonyNumber" @bind:event="oninput" @bind:after="NumberChanged" />
+				<button type="button" class="btn btn-primary" disabled="@(loading || saving || ceremonyNumber < 1)" @onclick="Fetch">
+					@(loading ? "Fetching…" : "Fetch from Wikipedia")
+				</button>
+			</div>
+			<div class="form-text">
+				@if (existingCeremonies.Contains(ceremonyNumber))
+				{
+					<span>Already in the list. </span>
+				}
+				<a href="@WikipediaImporter.PageUrlFor(ceremonyNumber)" target="_blank" rel="noopener">Open the Wikipedia page</a>
+			</div>
+		</div>
+	</div>
+
+	@if (plan != null)
+	{
+		<div class="card mb-3" style="max-width:520px">
+			<div class="card-body">
+				<h5 class="card-title">@IDToString(plan.CeremonyId)@(plan.Date.HasValue ? " – " + plan.Date.Value.Year : "")</h5>
+				<div class="mb-2">
+					<label class="form-label" for="importDate">Date</label>
+					<input id="importDate" type="date" class="form-control" @bind="plan.Date" />
+					@if (plan.CeremonyExists && plan.ExistingDate?.Date != plan.Date?.Date)
+					{
+						<div class="form-text">Currently @(plan.ExistingDate?.ToString("yyyy-MM-dd") ?? "not set")</div>
+					}
+				</div>
+				<div class="mb-2">
+					<label class="form-label" for="importHost">Host</label>
+					<input id="importHost" type="text" class="form-control" maxlength="255" @bind="plan.Host" />
+					@if (plan.CeremonyExists && (plan.ExistingHost ?? "") != (plan.Host ?? ""))
+					{
+						<div class="form-text">Currently @(string.IsNullOrEmpty(plan.ExistingHost) ? "empty" : plan.ExistingHost)</div>
+					}
+				</div>
+			</div>
+		</div>
+
+		<p>
+			@if (!plan.CeremonyExists)
+			{
+				<span class="badge bg-success me-1">New ceremony</span>
+			}
+			else if (plan.CeremonyChanged)
+			{
+				<span class="badge bg-info text-dark me-1">Date/host updated</span>
+			}
+			<span class="badge bg-success me-1">@plan.NominationsToAdd nominations to add</span>
+			<span class="badge bg-warning text-dark me-1">@plan.WinnersToUpdate winners to update</span>
+			<span class="badge bg-secondary me-1">@plan.NewMovieCount new movies</span>
+			<span class="badge bg-secondary me-1">@plan.NewCategoryCount new categories</span>
+			<span class="badge bg-secondary me-1">@plan.ImdbIdsAdded IMDb IDs added</span>
+		</p>
+
+		@if (plan.Warnings.Count > 0)
+		{
+			<div class="alert alert-warning">
+				<strong>Check these:</strong>
+				<ul class="mb-0">
+					@foreach (string warning in plan.Warnings)
+					{
+						<li>@warning</li>
+					}
+				</ul>
+			</div>
+		}
+
+		<div class="mb-3">
+			<button type="button" class="btn btn-success" disabled="@(saving || !plan.HasChanges || plan.Date == null)" @onclick="RunImport">
+				@(saving ? "Importing…" : plan.HasChanges ? $"Import the {IDToString(plan.CeremonyId)}" : "Nothing to import")
+			</button>
+			<button type="button" class="btn btn-secondary ms-2" disabled="@saving" @onclick="() => plan = null">Cancel</button>
+		</div>
+
+		<table class="table table-sm table-striped table-light">
+			<thead>
+				<tr>
+					<th scope="col">Film</th>
+					<th scope="col">Nominee</th>
+					<th scope="col">Winner</th>
+					<th scope="col">Change</th>
+				</tr>
+			</thead>
+			<tbody>
+				@foreach (PlannedCategory category in plan.Categories)
+				{
+					<tr class="table-secondary">
+						<th colspan="4">
+							@category.Name
+							@if (category.ExistingId == null)
+							{
+								<span class="badge bg-secondary ms-1">new category</span>
+							}
+						</th>
+					</tr>
+					@foreach (PlannedNomination nomination in category.Nominations)
+					{
+						<tr class="@(nomination.Action == NominationAction.Unchanged ? "text-muted" : null)">
+							<td>
+								@nomination.Movie.Title
+								@if (nomination.Movie.ExistingId == null)
+								{
+									<span class="badge bg-secondary ms-1">new movie</span>
+								}
+								@if (nomination.Movie.ImdbId != null)
+								{
+									<a class="ms-1 small" href="https://www.imdb.com/title/@nomination.Movie.ImdbId/" target="_blank" rel="noopener">IMDb</a>
+								}
+							</td>
+							<td>
+								@nomination.Nominee
+								@if (nomination.ExistingNominee != null)
+								{
+									<div class="small text-muted">saved as: @nomination.ExistingNominee</div>
+								}
+							</td>
+							<td>@(nomination.Winner ? "🏆" : "")</td>
+							<td>
+								@switch (nomination.Action)
+								{
+									case NominationAction.Add:
+										<span class="badge bg-success">add</span>
+										break;
+									case NominationAction.UpdateWinner:
+										<span class="badge bg-warning text-dark">@(nomination.Winner ? "set as winner" : "no longer winner")</span>
+										break;
+									default:
+										<span class="small">already saved</span>
+										break;
+								}
+							</td>
+						</tr>
+					}
+				}
+			</tbody>
+		</table>
+
+		@if (plan.NotOnWikipedia.Count > 0)
+		{
+			<div class="alert alert-info">
+				<strong>Saved nominations that aren't on the Wikipedia page</strong> (they're left as they are):
+				<ul class="mb-0">
+					@foreach (string line in plan.NotOnWikipedia)
+					{
+						<li>@line</li>
+					}
+				</ul>
+			</div>
+		}
+	}
+</div>
+
+@code {
+
+	[SupplyParameterFromQuery(Name = "ceremony")]
+	public int? CeremonyFromQuery { get; set; }
+
+	int ceremonyNumber = 1;
+	HashSet<int> existingCeremonies = new();
+	Dictionary<int, int> existingYears = new();
+	ImportPlan? plan;
+	bool loading;
+	bool saving;
+	string? errorMessage;
+	string? successMessage;
+
+	// The year shown next to the number: from the fetched page, or the saved ceremony, if there is one.
+	string YearText
+	{
+		get
+		{
+			if (plan != null && plan.CeremonyId == ceremonyNumber && plan.Date.HasValue)
+				return " – " + plan.Date.Value.Year;
+			return existingYears.TryGetValue(ceremonyNumber, out int year) ? " – " + year : "";
+		}
+	}
+
+	protected override async Task OnInitializedAsync()
+	{
+		try
+		{
+			await LoadCeremonies();
+		}
+		catch (Exception ex)
+		{
+			errorMessage = $"Couldn't read the ceremonies: {ex.Message}";
+		}
+		// Default: the ceremony after the latest one.
+		ceremonyNumber = CeremonyFromQuery ?? (existingCeremonies.Count > 0 ? existingCeremonies.Max() + 1 : 1);
+	}
+
+	async Task LoadCeremonies()
+	{
+		DataTable ceremonies = await DBConnect.GetCeremonies();
+		existingCeremonies.Clear();
+		existingYears.Clear();
+		foreach (DataRow row in ceremonies.Rows)
+		{
+			int id = (int)row["ID"];
+			existingCeremonies.Add(id);
+			if (int.TryParse(Oscars.ceremonyYear(row["Date"]), out int year))
+				existingYears[id] = year;
+		}
+	}
+
+	void NumberChanged()
+	{
+		// A preview is for one ceremony; changing the number means fetching again.
+		if (plan != null && plan.CeremonyId != ceremonyNumber)
+			plan = null;
+	}
+
+	string IDToString(int id)
+	{
+		return id + Oscars.ordinalSuffix(id) + " Academy Awards";
+	}
+
+	async Task Fetch()
+	{
+		loading = true;
+		errorMessage = null;
+		successMessage = null;
+		plan = null;
+		int number = ceremonyNumber;
+		try
+		{
+			ScrapedCeremony scraped = await Wikipedia.FetchCeremony(number);
+			ImportContext context = await DBConnect.GetImportContext(number);
+			plan = ImportPlanner.Build(scraped, context);
+			if (plan.Categories.Count == 0)
+				errorMessage = $"No nominations found on the page for the {IDToString(number)}.";
+		}
+		catch (Exception ex)
+		{
+			errorMessage = $"Couldn't fetch the {IDToString(number)}: {ex.Message}";
+		}
+		loading = false;
+	}
+
+	async Task RunImport()
+	{
+		if (plan == null)
+			return;
+		saving = true;
+		errorMessage = null;
+		ImportPlan imported = plan;
+		try
+		{
+			await DBConnect.ApplyImport(imported);
+		}
+		catch (Exception ex)
+		{
+			errorMessage = $"Couldn't import the {IDToString(imported.CeremonyId)}, nothing was saved: {ex.Message}";
+			saving = false;
+			return;
+		}
+
+		successMessage = $"Imported the {IDToString(imported.CeremonyId)}: {imported.NominationsToAdd} nominations added, "
+			+ $"{imported.WinnersToUpdate} winners updated, {imported.NewMovieCount} new movies, {imported.NewCategoryCount} new categories.";
+		// A newly added ceremony becomes the selected one, like with "Add new..." on the Ceremonies page.
+		if (!imported.CeremonyExists)
+		{
+			await sessionStorage.SetItemAsync<int>("CurrentCeremonyId", imported.CeremonyId);
+			successMessage += " It's now the selected ceremony.";
+		}
+		plan = null;
+		saving = false;
+		try
+		{
+			await LoadCeremonies();
+		}
+		catch
+		{
+			// Only used for the "Already in the list" note.
+		}
+	}
+}

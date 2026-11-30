@@ -280,5 +280,133 @@ namespace Oscars.Data
 			return ExecuteAsync("UPDATE Movies SET URL=@url WHERE ID=@movieId",
 				("@url", text), ("@movieId", movieId));
 		}
+
+		// The ID is the ceremony number (e.g. 98 for the 98th Academy Awards), so it's set here, not generated.
+		// Fails with a duplicate key error if that ceremony already exists.
+		public Task AddCeremony(int id, DateTime date, string? host)
+		{
+			return ExecuteAsync("INSERT INTO Ceremonies (ID, Date, Host) VALUES (@id, @date, @host)",
+				("@id", id), ("@date", date.Date), ("@host", string.IsNullOrWhiteSpace(host) ? null : host.Trim()));
+		}
+
+		// ---------------------------------------------------------------- Import from Wikipedia
+
+		/// <summary>Reads what ImportPlanner needs to compare a ceremony from Wikipedia with the database.</summary>
+		public async Task<ImportContext> GetImportContext(int ceremonyId)
+		{
+			var context = new ImportContext();
+			using (MySqlConnection conn = new MySqlConnection(MySQLConnectionString))
+			{
+				await conn.OpenAsync();
+
+				using (var cmd = new MySqlCommand("SELECT Date, Host FROM Ceremonies WHERE ID=@id", conn))
+				{
+					cmd.Parameters.AddWithValue("@id", ceremonyId);
+					using (var rdr = await cmd.ExecuteReaderAsync())
+						if (await rdr.ReadAsync())
+						{
+							context.CeremonyExists = true;
+							context.CeremonyDate = rdr.IsDBNull(0) ? null : rdr.GetDateTime(0);
+							context.CeremonyHost = rdr.IsDBNull(1) ? null : rdr.GetString(1);
+						}
+				}
+
+				using (var cmd = new MySqlCommand("SELECT ID, Name, SortIndex FROM Categories", conn))
+				using (var rdr = await cmd.ExecuteReaderAsync())
+					while (await rdr.ReadAsync())
+						context.Categories.Add(new ExistingCategory(rdr.GetInt32(0), rdr.GetString(1), rdr.IsDBNull(2) ? null : rdr.GetInt32(2)));
+
+				using (var cmd = new MySqlCommand("SELECT ID, Title, ImdbId FROM Movies", conn))
+				using (var rdr = await cmd.ExecuteReaderAsync())
+					while (await rdr.ReadAsync())
+						context.Movies.Add(new ExistingMovie(rdr.GetInt32(0), rdr.GetString(1), rdr.IsDBNull(2) || string.IsNullOrWhiteSpace(rdr.GetString(2)) ? null : rdr.GetString(2).Trim()));
+
+				using (var cmd = new MySqlCommand("SELECT DISTINCT MovieID, CeremonyID FROM Nominations", conn))
+				using (var rdr = await cmd.ExecuteReaderAsync())
+					while (await rdr.ReadAsync())
+					{
+						int movieId = rdr.GetInt32(0);
+						if (!context.MovieCeremonies.TryGetValue(movieId, out HashSet<int>? ceremonies))
+							context.MovieCeremonies[movieId] = ceremonies = new HashSet<int>();
+						ceremonies.Add(rdr.GetInt32(1));
+					}
+
+				using (var cmd = new MySqlCommand("SELECT ID, MovieID, CategoryID, Nominee, Winner FROM Nominations WHERE CeremonyID=@id", conn))
+				{
+					cmd.Parameters.AddWithValue("@id", ceremonyId);
+					using (var rdr = await cmd.ExecuteReaderAsync())
+						while (await rdr.ReadAsync())
+							context.Nominations.Add(new ExistingNomination(rdr.GetInt32(0), rdr.GetInt32(1), rdr.GetInt32(2),
+								rdr.IsDBNull(3) ? null : rdr.GetString(3), !rdr.IsDBNull(4) && Convert.ToInt32(rdr.GetValue(4)) == 1));
+				}
+			}
+			return context;
+		}
+
+		/// <summary>
+		/// Saves an import: the ceremony, new categories and movies, IMDb IDs, new nominations and changed winners.
+		/// Everything is saved in one transaction, so if anything fails nothing is saved.
+		/// Winner is saved as 1 for winners and NULL for everyone else, like the hand-entered data.
+		/// </summary>
+		public async Task ApplyImport(ImportPlan plan)
+		{
+			if (plan.Date == null)
+				throw new InvalidOperationException("The ceremony needs a date.");
+
+			using (MySqlConnection conn = new MySqlConnection(MySQLConnectionString))
+			{
+				await conn.OpenAsync();
+				using (MySqlTransaction transaction = await conn.BeginTransactionAsync())
+				{
+					async Task<long> Run(string sql, params (string Name, object? Value)[] parameters)
+					{
+						using (var cmd = new MySqlCommand(sql, conn, transaction))
+						{
+							foreach (var (name, value) in parameters)
+								cmd.Parameters.AddWithValue(name, value ?? DBNull.Value);
+							await cmd.ExecuteNonQueryAsync();
+							return cmd.LastInsertedId;
+						}
+					}
+
+					string? host = string.IsNullOrWhiteSpace(plan.Host) ? null : plan.Host.Trim();
+					if (plan.CeremonyExists)
+						await Run("UPDATE Ceremonies SET Date=@date, Host=@host WHERE ID=@id",
+							("@id", plan.CeremonyId), ("@date", plan.Date.Value.Date), ("@host", host));
+					else
+						await Run("INSERT INTO Ceremonies (ID, Date, Host) VALUES (@id, @date, @host)",
+							("@id", plan.CeremonyId), ("@date", plan.Date.Value.Date), ("@host", host));
+
+					foreach (PlannedCategory category in plan.Categories.Where(c => c.ExistingId == null))
+						category.NewId = (int)await Run("INSERT INTO Categories (Name, SortIndex) VALUES (@name, @sort)",
+							("@name", category.Name), ("@sort", category.SortIndex));
+
+					foreach (PlannedMovie movie in plan.Movies)
+					{
+						if (movie.ExistingId == null)
+							movie.NewId = (int)await Run("INSERT INTO Movies (Title, ImdbId) VALUES (@title, @imdb)",
+								("@title", movie.Title), ("@imdb", movie.ImdbId));
+						else if (movie.AddImdbId)
+							await Run("UPDATE Movies SET ImdbId=@imdb WHERE ID=@id AND (ImdbId IS NULL OR TRIM(ImdbId) = '')",
+								("@imdb", movie.ImdbId), ("@id", movie.ExistingId.Value));
+					}
+
+					foreach (PlannedCategory category in plan.Categories)
+						foreach (PlannedNomination nomination in category.Nominations)
+						{
+							object? winner = nomination.Winner ? 1 : null;
+							if (nomination.Action == NominationAction.Add)
+								await Run("INSERT INTO Nominations (MovieID, CategoryID, CeremonyID, Nominee, Winner) VALUES (@movie, @category, @ceremony, @nominee, @winner)",
+									("@movie", nomination.Movie.Id), ("@category", category.Id), ("@ceremony", plan.CeremonyId),
+									("@nominee", nomination.Nominee), ("@winner", winner));
+							else if (nomination.Action == NominationAction.UpdateWinner)
+								await Run("UPDATE Nominations SET Winner=@winner WHERE ID=@id",
+									("@winner", winner), ("@id", nomination.ExistingId!.Value));
+						}
+
+					await transaction.CommitAsync();
+				}
+			}
+		}
 	}
 }
