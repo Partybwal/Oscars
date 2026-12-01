@@ -267,12 +267,60 @@ namespace Oscars.Data
 			return ExecuteAsync(sql, ("@nomId", nomId), ("@userId", userId));
 		}
 
-		public Task SetUserThinks(int nomId, int userId, bool thinks)
+		/// <summary>
+		/// Sets or clears a "thinks will win" tick. Only one per person and category: setting one removes the
+		/// person's other tick in the same category and ceremony. Returns the nominations whose tick was removed,
+		/// so the pages can update them. Done in one transaction, so a failure never leaves it half done.
+		/// </summary>
+		public async Task<List<int>> SetUserThinks(int nomId, int userId, bool thinks)
 		{
-			string sql = thinks
-				? "INSERT IGNORE INTO UserThinksWillWin (NominationID, UserID) VALUES (@nomId, @userId)"
-				: "DELETE FROM UserThinksWillWin WHERE NominationID=@nomId AND UserID=@userId";
-			return ExecuteAsync(sql, ("@nomId", nomId), ("@userId", userId));
+			var removed = new List<int>();
+			if (!thinks)
+			{
+				await ExecuteAsync("DELETE FROM UserThinksWillWin WHERE NominationID=@nomId AND UserID=@userId",
+					("@nomId", nomId), ("@userId", userId));
+				return removed;
+			}
+
+			using (MySqlConnection conn = new MySqlConnection(MySQLConnectionString))
+			{
+				await conn.OpenAsync();
+				using (MySqlTransaction transaction = await conn.BeginTransactionAsync())
+				{
+					// The person's other ticks in the same category and ceremony (locked until the transaction ends).
+					using (var cmd = new MySqlCommand(
+						"SELECT t.NominationID FROM UserThinksWillWin t "
+						+ "INNER JOIN Nominations other ON other.ID = t.NominationID "
+						+ "INNER JOIN Nominations mine ON mine.ID = @nomId "
+						+ "WHERE t.UserID = @userId AND other.CategoryID = mine.CategoryID AND other.CeremonyID = mine.CeremonyID AND other.ID <> @nomId "
+						+ "FOR UPDATE", conn, transaction))
+					{
+						cmd.Parameters.AddWithValue("@nomId", nomId);
+						cmd.Parameters.AddWithValue("@userId", userId);
+						using (var rdr = await cmd.ExecuteReaderAsync())
+							while (await rdr.ReadAsync())
+								removed.Add(rdr.GetInt32(0));
+					}
+
+					foreach (int other in removed)
+						using (var cmd = new MySqlCommand("DELETE FROM UserThinksWillWin WHERE NominationID=@other AND UserID=@userId", conn, transaction))
+						{
+							cmd.Parameters.AddWithValue("@other", other);
+							cmd.Parameters.AddWithValue("@userId", userId);
+							await cmd.ExecuteNonQueryAsync();
+						}
+
+					using (var cmd = new MySqlCommand("INSERT IGNORE INTO UserThinksWillWin (NominationID, UserID) VALUES (@nomId, @userId)", conn, transaction))
+					{
+						cmd.Parameters.AddWithValue("@nomId", nomId);
+						cmd.Parameters.AddWithValue("@userId", userId);
+						await cmd.ExecuteNonQueryAsync();
+					}
+
+					await transaction.CommitAsync();
+				}
+			}
+			return removed;
 		}
 
 		public Task SetAvailable(int movieId, string text)

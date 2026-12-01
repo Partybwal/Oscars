@@ -343,10 +343,19 @@ else
 			new DataChange(ChangeKind.UserWants, nomId, null, this));
 	}
 
-	public Task thinksChanged(int nomId, int userId, bool thinks)
+	// Only one "tror kommer vinna" per person and category: ticking one removes the earlier tick,
+	// which is then updated here and in other open browsers too.
+	public async Task thinksChanged(int nomId, int userId, bool thinks)
 	{
-		return Save(() => DBConnect.SetUserThinks(nomId, userId, thinks),
+		List<int> removed = new();
+		await Save(async () => removed = await DBConnect.SetUserThinks(nomId, userId, thinks),
 			new DataChange(ChangeKind.UserThinks, nomId, null, this));
+		foreach (int other in removed)
+		{
+			var change = new DataChange(ChangeKind.UserThinks, other, null, this);
+			await ApplyChange(change);
+			Notifier.Notify(change);
+		}
 	}
 
 	public Task availableChanged(int movieId, string text)

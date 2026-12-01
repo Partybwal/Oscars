@@ -427,8 +427,20 @@
 	Task WantsChanged(int nomId, int userId, bool value) =>
 		Save(() => DBConnect.SetUserWants(nomId, userId, value), new DataChange(ChangeKind.UserWants, nomId, null, this));
 
-	Task ThinksChanged(int nomId, int userId, bool value) =>
-		Save(() => DBConnect.SetUserThinks(nomId, userId, value), new DataChange(ChangeKind.UserThinks, nomId, null, this));
+	// Only one "tror kommer vinna" per person and category: ticking one removes the earlier tick,
+	// which is then updated here and in other open browsers too.
+	async Task ThinksChanged(int nomId, int userId, bool value)
+	{
+		List<int> removed = new();
+		await Save(async () => removed = await DBConnect.SetUserThinks(nomId, userId, value),
+			new DataChange(ChangeKind.UserThinks, nomId, null, this));
+		foreach (int other in removed)
+		{
+			var change = new DataChange(ChangeKind.UserThinks, other, null, this);
+			await ApplyChange(change);
+			Notifier.Notify(change);
+		}
+	}
 
 	public void Dispose()
 	{
