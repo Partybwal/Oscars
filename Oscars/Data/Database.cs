@@ -369,6 +369,22 @@ namespace Oscars.Data
 				("@id", ceremonyId));
 		}
 
+		/// <summary>
+		/// Each user's results at a ceremony: categories where a "thinks will win" tick was on a winner (Correct),
+		/// categories where a "wants to win" tick was on a winner (Wishes), and winning films they've seen (SeenWinners).
+		/// A category counts once even if several of the user's ticks in it were on winners (a tie).
+		/// </summary>
+		public Task<DataTable> GetGuessStats(int ceremonyId)
+		{
+			return QueryAsync(
+				"SELECT Users.ID AS UserID, "
+				+ "(SELECT COUNT(DISTINCT n.CategoryID) FROM UserThinksWillWin t INNER JOIN Nominations n ON n.ID = t.NominationID WHERE t.UserID = Users.ID AND n.CeremonyID = @id AND n.Winner = 1) AS Correct, "
+				+ "(SELECT COUNT(DISTINCT n.CategoryID) FROM UserWantsToWin w INNER JOIN Nominations n ON n.ID = w.NominationID WHERE w.UserID = Users.ID AND n.CeremonyID = @id AND n.Winner = 1) AS Wishes, "
+				+ "(SELECT COUNT(DISTINCT s.MovieID) FROM MovieSeen s INNER JOIN Nominations n ON n.MovieID = s.MovieID WHERE s.UserID = Users.ID AND n.CeremonyID = @id AND n.Winner = 1) AS SeenWinners "
+				+ "FROM Users",
+				("@id", ceremonyId));
+		}
+
 		/// <summary>How many "wants to win" and "thinks will win" ticks a user has at a ceremony.</summary>
 		public async Task<long> CountGuesses(int userId, int ceremonyId)
 		{

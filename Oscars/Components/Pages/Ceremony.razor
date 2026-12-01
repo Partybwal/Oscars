@@ -146,6 +146,12 @@
 						<th>Short name</th>
 						<th>Email</th>
 						<th>Seen</th>
+						@if (HasWinners)
+						{
+							<th>Correct guesses</th>
+							<th>Wishes came true</th>
+							<th>Seen winners</th>
+						}
 					</tr>
 				</thead>
 				<tbody>
@@ -170,23 +176,39 @@
 									   value="@person.Email" @onchange='eventArgs => FieldChanged(person, "Email", eventArgs.Value as string)' />
 							</td>
 							<td style="white-space:nowrap">@(person.TakingPart && films.Count > 0 ? $"{person.Seen} of {films.Count}" : "")</td>
+							@if (HasWinners)
+							{
+								@if (person.TakingPart)
+								{
+									bool best = person.Correct > 0 && person.Correct == BestScore;
+									<td style="white-space:nowrap; @(best ? "background:#FE6;color:#808;font-weight:bold" : "")">
+										@person.Correct of @DecidedCategories@(best ? " – most correct" : "")
+									</td>
+									<td>@person.Wishes</td>
+									<td style="white-space:nowrap">@person.SeenWinners of @WinningFilms</td>
+								}
+								else
+								{
+									<td></td><td></td><td></td>
+								}
+							}
 						</tr>
 						@if (person.Message != null)
 						{
 							<tr>
-								<td colspan="5" style="color:#ffb3b3">@person.Message</td>
+								<td colspan="@ColumnCount" style="color:#ffb3b3">@person.Message</td>
 							</tr>
 						}
 						@if (person.TakingPart && string.IsNullOrWhiteSpace(person.ShortName))
 						{
 							<tr>
-								<td colspan="5" style="color:#ffd480">Give @(string.IsNullOrWhiteSpace(person.Name) ? "this person" : person.Name) a short name: it's the column heading on the other pages.</td>
+								<td colspan="@ColumnCount" style="color:#ffd480">Give @(string.IsNullOrWhiteSpace(person.Name) ? "this person" : person.Name) a short name: it's the column heading on the other pages.</td>
 							</tr>
 						}
 						@if (confirmRemove == person)
 						{
 							<tr>
-								<td colspan="5">
+								<td colspan="@ColumnCount">
 									<span class="me-2">@person.Name has @confirmGuesses "vill ska vinna"/"tror kommer vinna" ticks this year. They're kept, but hidden while @person.Name isn't taking part.</span>
 									<button type="button" class="btn btn-sm btn-danger me-1" disabled="@busy" @onclick="() => SetTakingPart(person, false)">Remove from this year</button>
 									<button type="button" class="btn btn-sm btn-secondary" @onclick="CancelRemove">Keep</button>
@@ -217,6 +239,9 @@
 		public string? Email { get; set; }
 		public bool TakingPart { get; set; }
 		public int Seen { get; set; }
+		public int Correct { get; set; }       // categories where a "tror kommer vinna" tick was on the winner
+		public int Wishes { get; set; }        // categories where a "vill ska vinna" tick was on the winner
+		public int SeenWinners { get; set; }   // winning films they've seen
 		public string? Message { get; set; }
 		public int Version { get; set; }   // raised to reset the inputs to the saved values
 	}
@@ -240,6 +265,13 @@
 	string? infoMessage;
 
 	string CeremonyName => CeremonyId + Oscars.ordinalSuffix(CeremonyId) + " Academy Awards";
+
+	// The guessing results only make sense once the ceremony has winners.
+	bool HasWinners => winners.Count > 0;
+	int DecidedCategories => winners.Select(w => w.Category).Distinct().Count();
+	int WinningFilms => winners.Select(w => w.MovieId).Distinct().Count();
+	int BestScore => people.Where(p => p.TakingPart).Select(p => p.Correct).DefaultIfEmpty(0).Max();
+	int ColumnCount => HasWinners ? 8 : 5;
 
 	RenderFragment NumberBox(string label, string value) => __builder =>
 	{
@@ -302,6 +334,7 @@
 	{
 		var participants = (await DBConnect.GetParticipantIds(CeremonyId)).Rows.Cast<DataRow>().Select(r => (int)r["UserID"]).ToHashSet();
 		var seen = (await DBConnect.GetSeenCounts(CeremonyId)).Rows.Cast<DataRow>().ToDictionary(r => (int)r["UserID"], r => Convert.ToInt32(r["Seen"]));
+		var stats = (await DBConnect.GetGuessStats(CeremonyId)).Rows.Cast<DataRow>().ToDictionary(r => (int)r["UserID"]);
 		people = (await DBConnect.GetAllUsers()).Rows.Cast<DataRow>().Select(r => new PersonRow
 		{
 			Id = (int)r["ID"],
@@ -309,7 +342,10 @@
 			ShortName = r["ShortName"] as string,
 			Email = r["Email"] as string,
 			TakingPart = participants.Contains((int)r["ID"]),
-			Seen = seen.TryGetValue((int)r["ID"], out int n) ? n : 0
+			Seen = seen.TryGetValue((int)r["ID"], out int n) ? n : 0,
+			Correct = stats.TryGetValue((int)r["ID"], out DataRow? s) ? Convert.ToInt32(s["Correct"]) : 0,
+			Wishes = s != null ? Convert.ToInt32(s["Wishes"]) : 0,
+			SeenWinners = s != null ? Convert.ToInt32(s["SeenWinners"]) : 0
 		}).ToList();
 		previousCeremony = participants.Count == 0 ? await DBConnect.GetPreviousCeremonyWithParticipants(CeremonyId) : null;
 	}
