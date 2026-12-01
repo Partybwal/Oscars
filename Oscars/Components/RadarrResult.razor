@@ -1,0 +1,34 @@
+﻿@using Data
+
+@* Shows what happened when films were sent to Radarr. Used on the import, ceremony, movie and Home pages. *@
+@if (Report != null)
+{
+	<div class="alert @AlertClass d-flex justify-content-between align-items-start">
+		<div>
+			<div><strong>Radarr@(string.IsNullOrEmpty(Label) ? "" : " – " + Label):</strong> @Report.Summary</div>
+			@if (Report.Problem == null)
+			{
+				@List("Added", Report.Added)
+				@List("Not found by Radarr", Report.NotFound)
+				@List("No IMDb ID, so not sent", Report.NoImdbId)
+				@List("Failed", Report.Failed)
+			}
+		</div>
+		<button type="button" class="btn-close ms-2" aria-label="Close" @onclick="OnClose"></button>
+	</div>
+}
+
+@code {
+	[Parameter] public RadarrReport? Report { get; set; }
+	[Parameter] public string? Label { get; set; }
+	[Parameter] public EventCallback OnClose { get; set; }
+
+	string AlertClass => Report?.Problem != null ? "alert-danger" : Report?.HasProblems == true ? "alert-warning" : "alert-success";
+
+	RenderFragment List(string heading, List<string> items) => __builder =>
+	{
+		if (items.Count == 0)
+			return;
+		<div class="small mt-1"><strong>@heading:</strong> @string.Join(", ", items)</div>
+	};
+}

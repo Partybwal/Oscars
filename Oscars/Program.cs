@@ -29,6 +29,12 @@ builder.Services.AddHttpClient<PlexService>(client =>
 {
   client.Timeout = TimeSpan.FromSeconds(30);
 });
+// Radarr, for the "Add to Radarr" buttons. Needs Radarr:Url and Radarr:ApiKey, plus Radarr:QualityProfile
+// and Radarr:RootFolder (see RadarrService). Without the first two there are no Radarr buttons.
+builder.Services.AddHttpClient<RadarrService>(client =>
+{
+  client.Timeout = TimeSpan.FromSeconds(60);
+});
 // Facts about a movie (runtime, director...) from Wikidata, for the movie page.
 builder.Services.AddHttpClient<MovieInfoService>(client =>
 {

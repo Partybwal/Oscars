@@ -7,6 +7,7 @@
 @inject Database DBConnect
 @inject WikipediaImporter Wikipedia
 @inject Blazored.SessionStorage.ISessionStorageService sessionStorage
+@inject RadarrService Radarr
 
 <PageTitle>Import from Wikipedia</PageTitle>
 
@@ -32,6 +33,7 @@
 			<button type="button" class="btn-close" aria-label="Close" @onclick="() => successMessage = null"></button>
 		</div>
 	}
+	<RadarrResult Report="radarrReport" Label="@radarrLabel" OnClose="() => radarrReport = null" />
 
 	<div class="card mb-3" style="max-width:520px">
 		<div class="card-body">
@@ -108,9 +110,17 @@
 			</div>
 		}
 
+		@if (Radarr.IsConfigured)
+		{
+			@* Unticked every time, so re-importing a ceremony for its winners doesn't send everything to Radarr again. *@
+			<div class="form-check mb-2">
+				<input id="addToRadarr" class="form-check-input" type="checkbox" @bind="addToRadarr" disabled="@saving" />
+				<label class="form-check-label" for="addToRadarr">Also add the ceremony's films to Radarr (it starts searching for them straight away)</label>
+			</div>
+		}
 		<div class="mb-3">
 			<button type="button" class="btn btn-success" disabled="@(saving || !plan.HasChanges || plan.Date == null)" @onclick="RunImport">
-				@(saving ? "Importing…" : plan.HasChanges ? $"Import the {IDToString(plan.CeremonyId)}" : "Nothing to import")
+				@(saving ? (savingStep ?? "Importing…") : plan.HasChanges ? $"Import the {IDToString(plan.CeremonyId)}" : "Nothing to import")
 			</button>
 			<button type="button" class="btn btn-secondary ms-2" disabled="@saving" @onclick="() => plan = null">Cancel</button>
 		</div>
@@ -211,6 +221,10 @@
 	ImportPlan? plan;
 	bool loading;
 	bool saving;
+	string? savingStep;
+	bool addToRadarr;
+	RadarrReport? radarrReport;
+	string? radarrLabel;
 	string? errorMessage;
 	string? successMessage;
 
@@ -313,6 +327,17 @@
 			await sessionStorage.SetItemAsync<int>("CurrentCeremonyId", imported.CeremonyId);
 			successMessage += " It's now the selected ceremony.";
 		}
+
+		if (addToRadarr)
+		{
+			savingStep = "Adding films to Radarr…";
+			StateHasChanged();
+			radarrLabel = IDToString(imported.CeremonyId);
+			radarrReport = await Radarr.AddFilms(imported.Movies.Select(m => new RadarrFilm(m.ImdbId, m.Title)));
+			savingStep = null;
+		}
+		addToRadarr = false;
+
 		plan = null;
 		saving = false;
 		try

@@ -13,6 +13,7 @@
 @inject Blazored.SessionStorage.ISessionStorageService sessionStorage
 @inject ChangeNotifier Notifier
 @inject PlexService Plex
+@inject RadarrService Radarr
 @implements IDisposable
 
 @if (errorMessage != null)
@@ -60,11 +61,17 @@ else
 
 	@foreach (DataRow catRow in Categories.Rows)
 	{
+		@if (radarrReport != null && radarrCategoryId == (int)catRow["ID"])
+		{
+			<div class="m-2">
+				<RadarrResult Report="radarrReport" Label="@radarrLabel" OnClose="() => radarrReport = null" />
+			</div>
+		}
 		<div class="d-flex flex-row">
 			<table class="table-sm table-bordered m-2">
 				<thead>
 					<tr bgcolor="#333">
-						<th width="*" colspan="4" scope="col"><h3>@catRow["Name"]</h3></th>
+						<th width="*" colspan="4" scope="col"><h3>@catRow["Name"]@if (Radarr.IsConfigured) { int catId = (int)catRow["ID"]; string catName = catRow["Name"] as string ?? ""; <button type="button" class="btn btn-sm btn-outline-light ms-3 align-middle" disabled="@radarrBusy" @onclick="() => AddCategoryToRadarr(catId, catName)">Add to Radarr</button> }</h3></th>
 						<th width="90" colspan="@(UsersParticipating.Rows.Count)" class="text-center">Sett</th>
 						<th width="90" colspan="@(UsersParticipating.Rows.Count)" class="text-center">Vill ska vinna</th>
 						<th width="90" colspan="@(UsersParticipating.Rows.Count)" class="text-center">Tror kommer vinna</th>
@@ -174,6 +181,24 @@ else
 	string ceremonyYear = "";
 	string? errorMessage;
 	PlexLibrary plex = PlexLibrary.Empty;
+	bool radarrBusy;
+	RadarrReport? radarrReport;
+	string? radarrLabel;
+	int radarrCategoryId;   // the category whose "Add to Radarr" was clicked: its report is shown above it
+
+	// "Add to Radarr" in a category's heading: sends the category's films to Radarr.
+	async Task AddCategoryToRadarr(int categoryId, string categoryName)
+	{
+		if (!MoviesPerCategory.TryGetValue(categoryId, out DataTable? movies))
+			return;
+		radarrBusy = true;
+		radarrReport = null;
+		radarrCategoryId = categoryId;
+		radarrLabel = categoryName + " (adding…)";
+		radarrReport = await Radarr.AddFilms(movies.Rows.Cast<DataRow>().Select(r => new RadarrFilm(r["ImdbId"] as string, r["Title"] as string ?? "")));
+		radarrLabel = categoryName;
+		radarrBusy = false;
+	}
 
 	// Session storage needs JS interop, which isn't available during prerendering,
 	// so the selected ceremony is read and the data loaded after the first render.

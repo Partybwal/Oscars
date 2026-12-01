@@ -98,10 +98,11 @@ namespace Oscars.Data
 				cache.LastError = null;
 				cache.NextRefresh = DateTime.UtcNow + RefreshAfter;
 			}
-			catch (Exception ex) when (ex is not OperationCanceledException)
+			catch (Exception ex) when (!cancel.IsCancellationRequested)
 			{
-				cache.LastError = ex.Message;
-				Console.Error.WriteLine($"Plex: couldn't read the library: {ex.Message}");
+				// A timeout arrives as a cancellation too: treat it like any other failure.
+				cache.LastError = ex is OperationCanceledException ? $"Plex didn't answer within {http.Timeout.TotalSeconds:0} seconds." : ex.Message;
+				Console.Error.WriteLine($"Plex: couldn't read the library: {cache.LastError}");
 				cache.NextRefresh = DateTime.UtcNow + RetryAfterError;
 			}
 			finally

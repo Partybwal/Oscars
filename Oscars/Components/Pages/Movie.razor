@@ -7,6 +7,7 @@
 @inject Database DBConnect
 @inject MovieInfoService MovieInfo
 @inject PlexService Plex
+@inject RadarrService Radarr
 @inject ChangeNotifier Notifier
 @implements IDisposable
 
@@ -110,10 +111,18 @@
 				{
 					<a class="btn fw-bold" style="background:#e5a00d;color:#111" href="@plexUrl" target="_blank" rel="noopener"><svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10"><path d="M2 1v8l7-4z" fill="currentColor"></path></svg> Play on our Plex</a>
 				}
+				else if (Radarr.IsConfigured && imdbId != null)
+				{
+					<button type="button" class="btn btn-outline-light" disabled="@radarrBusy" @onclick="AddToRadarr">@(radarrBusy ? "Adding to Radarr…" : "Add to Radarr")</button>
+				}
 				<div class="form-check mb-2">
 					<input id="together" class="form-check-input" type="checkbox" checked="@together" @onchange="eventArgs => TogetherChanged((bool)eventArgs.Value!)" />
 					<label class="form-check-label" for="together">Watch together</label>
 				</div>
+			</div>
+
+			<div class="mt-3">
+				<RadarrResult Report="radarrReport" OnClose="() => radarrReport = null" />
 			</div>
 
 			@if (watchers.Count > 0)
@@ -230,6 +239,8 @@
 	bool factsLoading;
 	string? factsMessage;
 	string? plexUrl;
+	bool radarrBusy;
+	RadarrReport? radarrReport;
 
 	// Same colours as the Available column on the other pages.
 	// A movie on our Plex server counts as available, whatever the text says.
@@ -270,6 +281,14 @@
 		StateHasChanged();
 		await LoadPlexLink();
 		await LoadFacts();
+	}
+
+	async Task AddToRadarr()
+	{
+		radarrBusy = true;
+		radarrReport = null;
+		radarrReport = await Radarr.AddFilms(new[] { new RadarrFilm(imdbId, title) });
+		radarrBusy = false;
 	}
 
 	async Task LoadPlexLink()

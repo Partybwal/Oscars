@@ -392,9 +392,9 @@ namespace Oscars.Data
 		public Task<DataTable> GetCeremonyFilms(int ceremonyId)
 		{
 			return QueryAsync(
-				"SELECT Movies.ID AS MovieID, Movies.Title, COUNT(*) AS Nominations, COALESCE(SUM(Nominations.Winner), 0) AS Wins "
+				"SELECT Movies.ID AS MovieID, Movies.Title, Movies.ImdbId, COUNT(*) AS Nominations, COALESCE(SUM(Nominations.Winner), 0) AS Wins "
 				+ "FROM Nominations INNER JOIN Movies ON Movies.ID = Nominations.MovieID "
-				+ "WHERE Nominations.CeremonyID=@id GROUP BY Movies.ID, Movies.Title",
+				+ "WHERE Nominations.CeremonyID=@id GROUP BY Movies.ID, Movies.Title, Movies.ImdbId",
 				("@id", ceremonyId));
 		}
 

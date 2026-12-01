@@ -9,6 +9,7 @@
 @inject WikipediaImporter Wikipedia
 @inject NavigationManager navigation
 @inject Blazored.SessionStorage.ISessionStorageService sessionStorage
+@inject RadarrService Radarr
 
 <PageTitle>@CeremonyName</PageTitle>
 
@@ -61,6 +62,15 @@
 		<div class="d-flex gap-2 flex-wrap mt-3">
 			<button type="button" class="btn btn-primary" @onclick="ShowNominations">Show nominations</button>
 			<a class="btn btn-outline-light" href="@WikipediaImporter.PageUrlFor(CeremonyId)" target="_blank" rel="noopener">Wikipedia</a>
+			@if (Radarr.IsConfigured && films.Count > 0)
+			{
+				<button type="button" class="btn btn-outline-light" disabled="@radarrBusy" @onclick="AddAllToRadarr">
+					@(radarrBusy ? "Adding to Radarr…" : "Add all films to Radarr")
+				</button>
+			}
+		</div>
+		<div class="mt-2">
+			<RadarrResult Report="radarrReport" Label="@CeremonyName" OnClose="() => radarrReport = null" />
 		</div>
 
 		@if (infoLoading)
@@ -228,7 +238,7 @@
 	[Parameter]
 	public int CeremonyId { get; set; }
 
-	record FilmRow(int MovieId, string Title, int Nominations, int Wins);
+	record FilmRow(int MovieId, string Title, string? ImdbId, int Nominations, int Wins);
 	record WinnerRow(string Category, string? Nominee, int MovieId, string Title);
 
 	class PersonRow
@@ -250,6 +260,8 @@
 	bool notFound;
 	bool busy;
 	string? errorMessage;
+	bool radarrBusy;
+	RadarrReport? radarrReport;
 
 	DateTime? date;
 	string? host;
@@ -321,7 +333,7 @@
 		host = ceremony.Rows[0]["Host"] as string;
 
 		films = (await DBConnect.GetCeremonyFilms(CeremonyId)).Rows.Cast<DataRow>()
-			.Select(r => new FilmRow((int)r["MovieID"], r["Title"] as string ?? "", Convert.ToInt32(r["Nominations"]), Convert.ToInt32(r["Wins"])))
+			.Select(r => new FilmRow((int)r["MovieID"], r["Title"] as string ?? "", r["ImdbId"] as string, Convert.ToInt32(r["Nominations"]), Convert.ToInt32(r["Wins"])))
 			.ToList();
 		winners = (await DBConnect.GetCeremonyWinners(CeremonyId)).Rows.Cast<DataRow>()
 			.Select(r => new WinnerRow(r["Category"] as string ?? "", r["Nominee"] as string, (int)r["MovieID"], r["Title"] as string ?? ""))
@@ -364,6 +376,14 @@
 		}
 		infoLoading = false;
 		StateHasChanged();
+	}
+
+	async Task AddAllToRadarr()
+	{
+		radarrBusy = true;
+		radarrReport = null;
+		radarrReport = await Radarr.AddFilms(films.Select(f => new RadarrFilm(f.ImdbId, f.Title)));
+		radarrBusy = false;
 	}
 
 	async Task ShowNominations()
